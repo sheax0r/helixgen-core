@@ -57,6 +57,15 @@ def test_page_has_library_browse_filter():
         assert marker in html, marker
 
 
+def test_adjsearch_does_not_disable_autocomplete():
+    # The "Find knobs for" field is datalist-backed; current Chrome suppresses
+    # the native <datalist> suggestion popup whenever autocomplete="off" is set,
+    # so the attribute must stay off this input or the dropdown goes dead.
+    html = PAGE.read_text()
+    line = next(ln for ln in html.splitlines() if 'id="adjsearch"' in ln)
+    assert 'autocomplete="off"' not in line, line
+
+
 def test_page_has_ir_folder_controls():
     # 81v.7: IR rows group by library folder and can be (re)assigned a folder.
     html = PAGE.read_text()
