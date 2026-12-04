@@ -98,18 +98,11 @@ function boot() {
   // Fake matchMedia (the persistent left preset pane mounts above a width
   // breakpoint): a scenario flips the width with setWide() and the page's
   // "change" listeners fire, exactly as a real viewport resize would.
-  // The page has two breakpoints: the left pane at min-width:1080 and the
-  // model/knob panes at min-width:1340. Key each fake MQ on its query so a
-  // scenario can drive them independently (setBreakpoints) and prove the
-  // has-panes ⇒ has-left invariant; setWide flips both at once, as a resize
-  // past both breakpoints does.
-  let mediaWide = false, mediaPanes = false; const mqls = [];
-  const matchMedia = (q) => ({ media: q, get matches() { return /1340/.test(q) ? mediaPanes : mediaWide; },
+  let mediaWide = false; const mqls = [];
+  const matchMedia = (q) => ({ media: q, get matches() { return mediaWide; },
     addEventListener: (t, f) => { if (t === "change") mqls.push(f); }, removeEventListener: () => {},
     addListener: (f) => mqls.push(f), removeListener: () => {} });
-  const fire = () => mqls.slice().forEach((f) => f({ matches: mediaWide }));
-  const setWide = (w) => { mediaWide = mediaPanes = !!w; fire(); };
-  const setBreakpoints = (wide, panes) => { mediaWide = !!wide; mediaPanes = !!panes; fire(); };
+  const setWide = (w) => { mediaWide = !!w; mqls.slice().forEach((f) => f({ matches: mediaWide })); };
   const src = fs.readFileSync(PAGE, "utf8").split("<script>")[1].split("</script>")[0];
   const api = new Function("document", "addEventListener", "fetch", "EventSource", "setTimeout", "setInterval", "clearInterval", "matchMedia", "console",
     src + "\n;return {P,B,pending,onMsg,undo,redo,get undoS(){return undoS},get redoS(){return redoS},get dragging(){return dragging},get down(){return down},drained,get inflight(){return inflight},get knobview(){return KNOBVIEW},set knobview(v){KNOBVIEW=v;renderFocus()}};")(
@@ -118,7 +111,7 @@ function boot() {
   const sse = (m) => es.onmessage({ data: JSON.stringify(m) });
   const knobOf = (key) => { const root = ids.rig.find((e) => e.dataset && e.dataset.k === key)[0]; return { root, svg: root.children[0], val: root.children[1] }; };
   const tileOf = (key) => ids.rig.find((e) => e._cls.has("tile") && e.dataset && e.dataset.b === key)[0] || null;
-  return { api, ids, win, posts, sse, tick, knobOf, tileOf, toasts, document, body: El.body, intervals, setWide, setBreakpoints };
+  return { api, ids, win, posts, sse, tick, knobOf, tileOf, toasts, document, body: El.body, intervals, setWide };
 }
 const P_ = (o) => Object.assign({ pid: 1, name: "Drive", label: "Drive", type: "f", ctl: "knob", value: 0.5, min: 0, max: 1, default: 0.5,
   unit: "", scale: 10, display_min: null, display_max: null, labels: null, internal: false, snap: false }, o);
