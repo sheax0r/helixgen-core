@@ -1188,6 +1188,28 @@ const drag = (k, id, ...ys) => { k.svg.fire("pointerdown", { button: 0, clientY:
     ok("S50 a double-click in the model pane fires only ONE add", adds.length === 1, "add count=" + adds.length);
   }
 
+  { // S51: the shell breakpoints never fall out of agreement. has-panes (1340)
+    //       is a strict subset of has-left (1080), so has-panes-without-has-left
+    //       is impossible by width — yet splitting the two syncs let the reads
+    //       land at different moments while the window settled, latching exactly
+    //       that (panes on, left off: content stuck top-left, no 100vh grid).
+    //       syncLayout sets both from one sample, with left = wide || panes.
+    const x = boot(); x.sse(State([Blk({}, [P_({ value: 0.5 })])]));
+    const inv = () => !(x.body._cls.has("has-panes") && !x.body._cls.has("has-left"));
+    x.setBreakpoints(false, true);                    // the observed impossible state
+    ok("S51 the panes breakpoint forces the left pane on (invariant held)",
+      x.body._cls.has("has-left") && x.body._cls.has("has-panes") && inv(), x.body.className);
+    x.setBreakpoints(true, false);                    // mid band: left pane only
+    ok("S51 mid width is left-pane only, panes off",
+      x.body._cls.has("has-left") && !x.body._cls.has("has-panes") && inv(), x.body.className);
+    x.setWide(false);                                 // narrow: the drawer/dock fallback
+    ok("S51 narrow drops both shell classes",
+      !x.body._cls.has("has-left") && !x.body._cls.has("has-panes") && inv(), x.body.className);
+    x.setWide(true);                                  // fully wide: both on together
+    ok("S51 fully wide sets both shell classes",
+      x.body._cls.has("has-left") && x.body._cls.has("has-panes") && inv(), x.body.className);
+  }
+
   console.log(fails ? `\n${fails} FAILED` : "\nall page scenarios pass");
   process.exit(fails ? 1 : 0);
 })();

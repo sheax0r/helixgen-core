@@ -3279,15 +3279,8 @@ async function mountLeftLibrary() {
 // Re-render the library into whichever mount is LIVE — a mutation's refresh must
 // never pop the other mount open (keeps the one-mount-at-a-time invariant; #C1).
 function refreshLibrary() { if (wideMQ.matches) mountLeftLibrary(); else if (libOpen) openDrawer(); }
-function syncShell() {                          // follow the viewport across the breakpoint
-  const wide = wideMQ.matches;
-  document.body.classList.toggle("has-left", wide);
-  $("leftpane").hidden = !wide;
-  $("libtoggle").hidden = wide;                 // the toggle is redundant while the pane is persistent
-  if (wide) { if (libOpen) closeDrawer(); mountLeftLibrary(); }
-}
-wideMQ.addEventListener("change", syncShell);
-syncShell();                                    // set the initial shell for this width
+// The initial shell (both breakpoints) is set by syncLayout(), defined with
+// panesMQ below and called once at the very end of the script.
 /* S3: on a WIDER window, promote the model browser + knob editor to persistent
  * panes -> the full four-pane shell [preset | canvas | model | knob]. Below this
  * (but above the S2 breakpoint) it's left pane + canvas + focus dock; narrower
@@ -3295,14 +3288,28 @@ syncShell();                                    // set the initial shell for thi
 let MODELS = null;                              // offline model catalog, loaded once by ensureModels()
 const panesMQ = (typeof matchMedia === "function") ? matchMedia("(min-width: 1340px)")
   : { matches: false, addEventListener() {} };
-function syncPanes() {
-  const on = panesMQ.matches;
-  document.body.classList.toggle("has-panes", on);
-  $("modelpane").hidden = !on;
-  if (on) mountModelPane();                      // the knob pane (#focus) is already filled by renderFocus()
+// One width sample drives BOTH breakpoints together, so the invariant
+// has-panes ⇒ has-left can never fall out of agreement. Splitting them (an
+// early has-left sync and a deferred has-panes sync) let the two matchMedia
+// reads land at different moments while the window was still settling to its
+// final size — narrow at the first read, wide by the second — latching the
+// impossible has-panes-without-has-left state (content stuck top-left, no
+// 100vh grid) that the per-MQ change listeners then never reconciled, since a
+// settled window crosses no further breakpoint. `left = wide || panes`
+// hard-guarantees the implication even if the two reads land a hair apart.
+function syncLayout() {
+  const panes = panesMQ.matches, left = wideMQ.matches || panes;
+  document.body.classList.toggle("has-left", left);
+  document.body.classList.toggle("has-panes", panes);
+  $("leftpane").hidden = !left;
+  $("libtoggle").hidden = left;                  // the toggle is redundant while the pane is persistent
+  $("modelpane").hidden = !panes;
+  if (left) { if (libOpen) closeDrawer(); mountLeftLibrary(); }
+  if (panes) mountModelPane();                   // the knob pane (#focus) is already filled by renderFocus()
 }
-panesMQ.addEventListener("change", syncPanes);
-// NB: the initial syncPanes() runs at the very end of the script (mountModelPane
+wideMQ.addEventListener("change", syncLayout);
+panesMQ.addEventListener("change", syncLayout);
+// NB: the initial syncLayout() runs at the very end of the script (mountModelPane
 // touches consts declared below, so it can't fire during this block's TDZ).
 // deltas pushed over SSE: update in place, never re-render (keeps scroll)
 function onDrawerDelta(m) {
@@ -3530,7 +3537,7 @@ $("save").onclick = async () => {
   send("/save", {}, (j) => toast("Saved “" + (j.saved || "preset") + "” on the device", true), () => {});
 };
 setDown(true, "Connecting…");
-syncPanes();        // now that MODELS / PANE_EDITABLE etc. are initialized, set the initial pane shell
+syncLayout();       // now that MODELS / PANE_EDITABLE etc. are initialized, set the initial shell (both breakpoints, one sample)
 connect();
 </script>
 </body>
