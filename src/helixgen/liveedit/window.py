@@ -77,8 +77,9 @@ def app_command(binary: str, url: str, data_dir: str) -> list[str]:
     ``--window-size`` opens the window wide enough for the four-pane Stadium
     shell (page.html turns it on above 1340px; Chromium's default app-window
     size is narrower, so without this the user always sees the single-column
-    fallback). The flag is honoured on launch regardless of any bounds saved
-    in the per-port profile."""
+    fallback). It applies to a window with no saved bounds yet; a profile that
+    has already stored a narrower placement for this port may reopen at that
+    size, in which case the user widens the window once and it sticks."""
     return [binary, f"--app={url}", f"--user-data-dir={data_dir}",
             "--no-first-run", "--no-default-browser-check",
             "--window-size=1440,900"]
