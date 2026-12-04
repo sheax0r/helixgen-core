@@ -468,7 +468,12 @@ body.pane-other #focus{display:none}
 @media (min-width:1340px){
   /* fill the viewport: chrome on top, the three panes fill the rest and scroll on their own */
   body.has-panes:not(.pane-other) #workarea{display:flex;flex-direction:column;min-height:0;overflow:hidden}
-  body.has-panes:not(.pane-other) #rig{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 300px 340px;align-items:stretch}
+  /* #rig is a <main>, so it inherits the base `max-width:1040px;margin:0 auto`
+     centered column — right for the peripheral tabs, but here it caps the
+     pane grid at 1040px and centres it, collapsing the minmax(0,1fr) canvas
+     and leaving dead space to the right. In the four-pane shell the grid must
+     fill the work area, so drop the cap and the auto-centring. */
+  body.has-panes:not(.pane-other) #rig{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 300px 340px;align-items:stretch;max-width:none;margin:0}
   body.has-panes:not(.pane-other) #canvascol{min-width:0;min-height:0;overflow:auto;padding-right:10px}
   body.has-panes:not(.pane-other) #modelpane{min-height:0;max-height:none}
   body.has-panes:not(.pane-other) #focus{margin-top:0;border-top:0;border-left:1px solid var(--edge2);padding:14px 2px 14px 16px;overflow:auto;min-height:0}

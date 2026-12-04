@@ -163,3 +163,16 @@ def test_page_registers_the_device_info_pane_and_endpoint():
     for marker in ('id="deviceinfopane"', 'id="dinfobody"',
                    'addPane({ id: "deviceinfo"', "/device/info"):
         assert marker in html, marker
+
+
+def test_four_pane_rig_drops_the_centred_max_width_cap():
+    # #rig is a <main>, so the base `main{max-width:1040px;margin:0 auto}` rule
+    # caps + centres it. In the four-pane shell the pane grid must FILL the work
+    # area, not sit in a centred 1040px column with dead space to the right, so
+    # the four-pane rule has to override both. The jsdom scenarios can't catch
+    # this (no layout engine), so pin it at the source: the override is scoped
+    # to :not(.pane-other) so the peripheral tabs keep the centred column.
+    html = PAGE.read_text()
+    rule = next(ln for ln in html.splitlines()
+                if "body.has-panes:not(.pane-other) #rig{" in ln)
+    assert "max-width:none" in rule and "margin:0" in rule, rule

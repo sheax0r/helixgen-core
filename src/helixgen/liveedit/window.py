@@ -72,9 +72,17 @@ def app_command(binary: str, url: str, data_dir: str) -> list[str]:
     The fresh per-port ``--user-data-dir`` means Chrome treats every launch as
     a first run — hence ``--no-first-run`` (skip the welcome flow) and
     ``--no-default-browser-check`` (skip the "make Chrome your default?"
-    nag), neither of which the app window should ever raise."""
+    nag), neither of which the app window should ever raise.
+
+    ``--window-size`` opens the window wide enough for the four-pane Stadium
+    shell (page.html turns it on above 1340px; Chromium's default app-window
+    size is narrower, so without this the user always sees the single-column
+    fallback). It applies to a window with no saved bounds yet; a profile that
+    has already stored a narrower placement for this port may reopen at that
+    size, in which case the user widens the window once and it sticks."""
     return [binary, f"--app={url}", f"--user-data-dir={data_dir}",
-            "--no-first-run", "--no-default-browser-check"]
+            "--no-first-run", "--no-default-browser-check",
+            "--window-size=1440,900"]
 
 
 def launch(url: str, *, on_exit=None, binary=None):
