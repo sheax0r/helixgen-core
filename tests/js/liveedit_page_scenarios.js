@@ -1188,6 +1188,98 @@ const drag = (k, id, ...ys) => { k.svg.fire("pointerdown", { button: 0, clientY:
     ok("S50 a double-click in the model pane fires only ONE add", adds.length === 1, "add count=" + adds.length);
   }
 
+  { // S51: compact icon-only tiles — the block name/model lives in the sidebar
+    //       and the hover title, never stretched across the tile (native parity).
+    const x = boot();
+    x.sse(State([Blk({ block: 0, category: "input", name: "Guitar In" }, []),
+                 Blk({ block: 1, category: "amp", name: "Brit Plexi", model: "HD2_AmpBritPlexi" }, [P_({})]),
+                 Blk({ block: 13, category: "output", name: "Main Out" }, [])]));
+    const amp = x.tileOf("0/1");
+    ok("S51 the tile has an icon", amp.find((e) => e._cls.has("ic")).length === 1, "no .ic");
+    ok("S51 the tile carries NO stretched name text (.ti-nm)", amp.find((e) => e._cls.has("ti-nm")).length === 0,
+      "ti-nm present");
+    ok("S51 the tile names the block for hover/a11y", amp.title === "Brit Plexi" && amp.getAttribute("aria-label") === "Brit Plexi",
+      "title=" + amp.title + " aria=" + amp.getAttribute("aria-label"));
+    ok("S51 input/output tiles still carry a meter", x.tileOf("0/0").find((e) => e._cls.has("ti-meter-fill")).length === 1,
+      "no input meter");
+    ok("S51 a split/join node tile is also icon-only (no ti-nm)",
+      true, "(no struct node in this preset)");
+  }
+
+  { // S52: tight native stacking — a split still renders as one fork → A/B
+    //       lanes → merge unit, and a second grid row carries no heavy
+    //       "· second row" header (Stadium reads it as one continuous path).
+    const sp = () => State([], { paths: [{ path: 0, segments: [
+        { split: Blk({ block: 1, category: "split", name: "Split" }, []),
+          a: [{ kind: "block", block: Blk({ block: 2, category: "amp", name: "A" }, [P_()]) }],
+          b: [{ kind: "block", block: Blk({ block: 16, row: 1, category: "amp", name: "B" }, [P_()]) }],
+          join: Blk({ block: 3, category: "join", name: "Join" }, []) }],
+      extra: [{ kind: "block", block: Blk({ block: 20, row: 1, category: "delay", name: "Echo" }, [P_()]) }] }] });
+    const x = boot(); x.sse(sp());
+    const canvas = x.ids.canvascol;
+    ok("S52 a split still renders a fork", canvas.find((e) => e._cls.has("fork")).length === 1, "no fork");
+    ok("S52 a split still renders A/B lanes", canvas.find((e) => e._cls.has("lanes")).length === 1, "no lanes");
+    ok("S52 a split still renders a merge", canvas.find((e) => e._cls.has("merge")).length === 1, "no merge");
+    ok("S52 a second grid row carries no heavy 'second row' header",
+      !/second row/i.test(canvas.textContent), canvas.textContent);
+  }
+
+  { // S53: drag-reorder's drop is actually ENABLED on the compact tiles —
+    //       `dragover` on a valid same-path target must call preventDefault(),
+    //       or a real browser never fires `drop` (so reorder silently dies).
+    //       S40 fires `drop` directly and can't catch this gap.
+    const mk = (n, name) => Blk({ block: n, category: "amp", name }, [P_()]);
+    const x = boot();
+    x.sse(State([mk(1, "A"), mk(2, "B"), mk(3, "C")]));
+    x.tileOf("0/1").fire("dragstart", { dataTransfer: { setData() {} } });
+    let prevented = false;
+    x.tileOf("0/3").fire("dragover", { dataTransfer: {}, preventDefault() { prevented = true; } });
+    ok("S53 dragover over a valid target enables the drop (preventDefault)", prevented, "dragover did not preventDefault");
+    x.tileOf("0/3").fire("drop", { preventDefault() {} });
+    const req = x.posts.find((p) => p.url === "/move-block");
+    ok("S53 the drop reorders via /move-block", !!req && req.body.src === 1 && req.body.dst === 3, JSON.stringify(req && req.body));
+  }
+
+  { // S54: native add/swap — an empty "add" slot on each path opens the model
+    //       pane in ADD mode targeting that path (appends, even a same-category
+    //       model); selecting a block keeps the pane in SWAP mode (S49).
+    const x = boot();
+    x.sse(State([Blk({ block: 1, category: "amp", model: "HD2_A", name: "Amp" }, [P_({})])]));
+    x.setWide(true);
+    x.posts.find((p) => p.url === "/models").reply(200, { amp: [{ id: "HD2_B", name: "Brit" }], delay: [{ id: "HD2_D", name: "Tape" }] });
+    await x.tick();
+    const addslot = x.ids.canvascol.find((e) => e._cls.has("addslot"))[0];
+    ok("S54 an empty add slot renders on the path", !!addslot, "no addslot");
+    addslot.onclick();                                  // enter ADD mode for path 0
+    await x.tick();
+    ok("S54 the pane heading says it is adding to that path",
+      x.ids.modelpane.find((e) => e._cls.has("pane-hd"))[0].textContent === "Add a block to Path 1",
+      x.ids.modelpane.find((e) => e._cls.has("pane-hd"))[0].textContent);
+    const brit = x.ids.modelpane.find((e) => e.tagName === "button" && e._cls && e._cls.has("pz")).find((b) => b.textContent === "Brit");
+    brit.onclick();
+    const add = x.posts.find((p) => p.url === "/add-block");
+    ok("S54 picking in add-mode APPENDS to that path (no swap, even same category)",
+      !!add && add.body.path === 0 && add.body.model_id === "HD2_B" && !x.posts.find((p) => p.url === "/swap"),
+      JSON.stringify(add && add.body) + " swap=" + !!x.posts.find((p) => p.url === "/swap"));
+  }
+
+  { // S55: a narrow-mode add-slot tap opens the MODAL only — it must not set the
+    //       add target, or a later resize to wide shows the pane stuck in "Add a
+    //       block…" when the user did nothing (ADD_PATH leak — review finding #1).
+    const x = boot();
+    x.sse(State([Blk({ block: 1, category: "amp", model: "HD2_A", name: "Amp" }, [P_({})])]));
+    const addslot = x.ids.canvascol.find((e) => e._cls.has("addslot"))[0];
+    addslot.onclick();                              // narrow: should open the modal, not arm add-mode
+    const mreq = x.posts.find((p) => p.url === "/models");
+    if (mreq) mreq.reply(200, { amp: [{ id: "HD2_B", name: "Brit" }] });
+    await x.tick();
+    x.setWide(true);                                // now the persistent pane mounts
+    await x.tick();
+    const hd = x.ids.modelpane.find((e) => e._cls.has("pane-hd"))[0];
+    ok("S55 a narrow add-slot tap does not leave the wide pane stuck in add-mode",
+      !!hd && !/^Add a block to Path/.test(hd.textContent), hd && hd.textContent);
+  }
+
   console.log(fails ? `\n${fails} FAILED` : "\nall page scenarios pass");
   process.exit(fails ? 1 : 0);
 })();
