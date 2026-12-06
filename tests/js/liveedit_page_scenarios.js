@@ -1206,6 +1206,24 @@ const drag = (k, id, ...ys) => { k.svg.fire("pointerdown", { button: 0, clientY:
       true, "(no struct node in this preset)");
   }
 
+  { // S52: tight native stacking — a split still renders as one fork → A/B
+    //       lanes → merge unit, and a second grid row carries no heavy
+    //       "· second row" header (Stadium reads it as one continuous path).
+    const sp = () => State([], { paths: [{ path: 0, segments: [
+        { split: Blk({ block: 1, category: "split", name: "Split" }, []),
+          a: [{ kind: "block", block: Blk({ block: 2, category: "amp", name: "A" }, [P_()]) }],
+          b: [{ kind: "block", block: Blk({ block: 16, row: 1, category: "amp", name: "B" }, [P_()]) }],
+          join: Blk({ block: 3, category: "join", name: "Join" }, []) }],
+      extra: [{ kind: "block", block: Blk({ block: 20, row: 1, category: "delay", name: "Echo" }, [P_()]) }] }] });
+    const x = boot(); x.sse(sp());
+    const canvas = x.ids.canvascol;
+    ok("S52 a split still renders a fork", canvas.find((e) => e._cls.has("fork")).length === 1, "no fork");
+    ok("S52 a split still renders A/B lanes", canvas.find((e) => e._cls.has("lanes")).length === 1, "no lanes");
+    ok("S52 a split still renders a merge", canvas.find((e) => e._cls.has("merge")).length === 1, "no merge");
+    ok("S52 a second grid row carries no heavy 'second row' header",
+      !/second row/i.test(canvas.textContent), canvas.textContent);
+  }
+
   console.log(fails ? `\n${fails} FAILED` : "\nall page scenarios pass");
   process.exit(fails ? 1 : 0);
 })();

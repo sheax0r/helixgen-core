@@ -12,7 +12,7 @@
   --wire:#3d6bff; --wire-glow:rgba(61,107,255,.45);
   --up:#35d08a; --up-glow:rgba(53,208,138,.5); --down:#ff7ac2; --down-glow:rgba(255,122,194,.5);
   --ok:#35d08a; --warn:#ffb020; --bad:#ff5d5d;
-  --gap:22px; --wireh:34px;
+  --gap:14px; --wireh:34px;
 }
 *{box-sizing:border-box}
 html,body{margin:0}
@@ -223,7 +223,8 @@ body.seeking .adjlegend{display:inline-flex}
 /* ---------- rig ---------- */
 main{max-width:1040px;margin:0 auto;padding:22px 20px}
 #flowcanvas{overflow-x:auto;overflow-y:hidden;padding-bottom:8px}
-.path{margin-bottom:44px}
+.path{margin-bottom:24px}
+.extra-row{margin-top:14px}   /* a second grid row stacks tightly under the main one, no heavy header */
 .path-hd{display:flex;align-items:center;gap:12px;margin:0 0 14px}
 .path-hd b{font-size:12px;letter-spacing:.22em;text-transform:uppercase;color:#9fb4ff}
 .path-hd i{flex:1;height:1px;background:linear-gradient(90deg,var(--edge2),transparent)}
@@ -253,11 +254,13 @@ main{max-width:1040px;margin:0 auto;padding:22px 20px}
 .fork .r,.merge .r{bottom:calc((100% - var(--gap))/4 - 2px)}
 .fork .l,.fork .r{right:0} .merge .l,.merge .r{left:0}
 .lanes{display:grid;grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:var(--gap);align-self:stretch}
-.lane{position:relative;border:1px dashed #2c3a5e;border-radius:16px;padding:24px 12px 10px 16px;background:rgba(20,28,48,.35)}
-.lane.end{padding-right:12px}
+/* native A/B lanes: two tightly stacked rows between one fork and one merge,
+ * no heavy dashed box — a slim A/B tag + the fork/merge connectors carry it. */
+.lane{position:relative;padding:14px 6px 2px 16px}
+.lane.end{padding-right:6px}
 .lane::before{content:"";position:absolute;left:-1px;top:calc(50% - 2px);height:4px;width:17px;
   background:var(--wire);box-shadow:0 0 10px var(--wire-glow)}
-.lane-tag{position:absolute;top:6px;left:12px;font-size:10px;font-weight:800;letter-spacing:.2em;color:#7f9bff}
+.lane-tag{position:absolute;top:1px;left:4px;font-size:9px;font-weight:800;letter-spacing:.08em;color:#7f9bff}
 .lane.b .lane-tag{color:#ffb37a}
 
 /* ---------- block ---------- */
@@ -1651,7 +1654,7 @@ function wireTileDrag(canvas) {
 }
 function lane(segs, tag, joined) {
   const l = el("div", "lane col " + tag.toLowerCase() + (joined ? "" : " end"));
-  l.append(el("span", "lane-tag", "LANE " + tag));
+  l.append(el("span", "lane-tag", tag));
   if (!segs.length) l.append(el("div", "empty-lane", joined ? "straight through" : "no blocks"));
   segs.forEach((s, i) => { if (i) l.append(wire()); l.append(segEl(s)); });
   if (joined) l.append(el("div", "fill"));
@@ -2680,9 +2683,10 @@ function render() {
     hd.append(addBtn);
     sec.append(hd, column(pt.segments));
     if (pt.extra.length) {
-      const h2 = el("div", "path-hd"); h2.style.marginTop = "26px";
-      h2.append(el("b", null, "Path " + (pt.path + 1) + " · second row"), el("i"));
-      sec.append(h2, column(pt.extra));
+      // a second grid row with its own input stacks tightly under the main one
+      // (native reads it as one continuous path — no heavy "second row" header)
+      const ex = column(pt.extra); ex.classList.add("extra-row");
+      sec.append(ex);
     }
     if (LANEB_MOVE.has(pt.path)) {   // a lane-A block can be dragged into this split's lane B
       const lz = el("div", "lanebzone"); lz.dataset.lb = pt.path;
