@@ -1224,6 +1224,22 @@ const drag = (k, id, ...ys) => { k.svg.fire("pointerdown", { button: 0, clientY:
       !/second row/i.test(canvas.textContent), canvas.textContent);
   }
 
+  { // S53: drag-reorder's drop is actually ENABLED on the compact tiles —
+    //       `dragover` on a valid same-path target must call preventDefault(),
+    //       or a real browser never fires `drop` (so reorder silently dies).
+    //       S40 fires `drop` directly and can't catch this gap.
+    const mk = (n, name) => Blk({ block: n, category: "amp", name }, [P_()]);
+    const x = boot();
+    x.sse(State([mk(1, "A"), mk(2, "B"), mk(3, "C")]));
+    x.tileOf("0/1").fire("dragstart", { dataTransfer: { setData() {} } });
+    let prevented = false;
+    x.tileOf("0/3").fire("dragover", { dataTransfer: {}, preventDefault() { prevented = true; } });
+    ok("S53 dragover over a valid target enables the drop (preventDefault)", prevented, "dragover did not preventDefault");
+    x.tileOf("0/3").fire("drop", { preventDefault() {} });
+    const req = x.posts.find((p) => p.url === "/move-block");
+    ok("S53 the drop reorders via /move-block", !!req && req.body.src === 1 && req.body.dst === 3, JSON.stringify(req && req.body));
+  }
+
   console.log(fails ? `\n${fails} FAILED` : "\nall page scenarios pass");
   process.exit(fails ? 1 : 0);
 })();
