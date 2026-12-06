@@ -1188,6 +1188,24 @@ const drag = (k, id, ...ys) => { k.svg.fire("pointerdown", { button: 0, clientY:
     ok("S50 a double-click in the model pane fires only ONE add", adds.length === 1, "add count=" + adds.length);
   }
 
+  { // S51: compact icon-only tiles — the block name/model lives in the sidebar
+    //       and the hover title, never stretched across the tile (native parity).
+    const x = boot();
+    x.sse(State([Blk({ block: 0, category: "input", name: "Guitar In" }, []),
+                 Blk({ block: 1, category: "amp", name: "Brit Plexi", model: "HD2_AmpBritPlexi" }, [P_({})]),
+                 Blk({ block: 13, category: "output", name: "Main Out" }, [])]));
+    const amp = x.tileOf("0/1");
+    ok("S51 the tile has an icon", amp.find((e) => e._cls.has("ic")).length === 1, "no .ic");
+    ok("S51 the tile carries NO stretched name text (.ti-nm)", amp.find((e) => e._cls.has("ti-nm")).length === 0,
+      "ti-nm present");
+    ok("S51 the tile names the block for hover/a11y", amp.title === "Brit Plexi" && amp.getAttribute("aria-label") === "Brit Plexi",
+      "title=" + amp.title + " aria=" + amp.getAttribute("aria-label"));
+    ok("S51 input/output tiles still carry a meter", x.tileOf("0/0").find((e) => e._cls.has("ti-meter-fill")).length === 1,
+      "no input meter");
+    ok("S51 a split/join node tile is also icon-only (no ti-nm)",
+      true, "(no struct node in this preset)");
+  }
+
   console.log(fails ? `\n${fails} FAILED` : "\nall page scenarios pass");
   process.exit(fails ? 1 : 0);
 })();

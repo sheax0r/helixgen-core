@@ -377,26 +377,28 @@ body.down main{opacity:.55}
 .c-input,.c-output{--acc:#8fa3c8}.c-split,.c-join{--acc:#5b8cff}.c-volume,.c-send,.c-looper{--acc:#9aa6bd}
 
 /* ---------- signal-flow tiles + focus panel (canvas reframe) ---------- */
-.tile{--acc:#7c8aa8;align-self:center;position:relative;display:flex;align-items:center;gap:9px;
-  width:min(340px,100%);background:linear-gradient(180deg,var(--panel2),var(--panel));
-  border:1px solid var(--edge);border-radius:12px;padding:9px 13px 9px 15px;cursor:pointer;
+/* compact icon tile (native Stadium parity): small, fixed width, ICON-ONLY,
+ * colour-coded by category. The block name/model lives in the right editor
+ * sidebar on selection + the hover title, never stretched across the lane. */
+.tile{--acc:#7c8aa8;align-self:center;position:relative;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:5px;
+  width:78px;min-height:60px;background:linear-gradient(180deg,var(--panel2),var(--panel));
+  border:1px solid var(--edge);border-radius:12px;padding:12px 6px 9px;cursor:pointer;
   box-shadow:0 4px 14px rgba(0,0,0,.3);user-select:none;-webkit-user-select:none;
   transition:border-color .12s,box-shadow .12s}
-.tile::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--acc);
-  box-shadow:0 0 12px var(--acc);border-radius:12px 0 0 12px}
+.tile::before{content:"";position:absolute;left:0;right:0;top:0;height:4px;background:var(--acc);
+  box-shadow:0 0 12px var(--acc);border-radius:12px 12px 0 0}
 .tile:hover{border-color:var(--acc)}
 .tile.sel{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc),0 6px 18px rgba(0,0,0,.45)}
 .tile.off{filter:saturate(.25);opacity:.5}
 .tile.off::before{box-shadow:none;opacity:.4}
-.tile.node{width:auto;min-width:160px;border-style:dashed;border-color:#3a4a78;background:#121827;padding:7px 13px}
-.tile .ic{flex:none;width:20px;height:20px;color:var(--acc);display:flex;align-items:center;justify-content:center}
-.tile .ic svg{width:20px;height:20px}
-.tile .ti-cat{flex:none;font-size:9px;font-weight:800;letter-spacing:.11em;text-transform:uppercase;color:var(--acc)}
-.tile .ti-nm{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
-.tile .ti-byp{flex:none;width:9px;height:9px;border-radius:50%;background:var(--ok);box-shadow:0 0 7px var(--ok)}
+.tile.node{border-style:dashed;border-color:#3a4a78;background:#121827}
+.tile .ic{flex:none;width:28px;height:28px;color:var(--acc);display:flex;align-items:center;justify-content:center}
+.tile .ic svg{width:28px;height:28px}
+.tile .ti-byp{position:absolute;top:7px;right:7px;width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 7px var(--ok)}
 .tile.off .ti-byp{background:#3a2020;box-shadow:none}
-.tile .ti-dir{flex:none;font-size:13px;font-weight:800;width:10px;text-align:center}
-.tile .ti-meter{flex:none;width:44px;height:7px;border-radius:3px;background:#0f1218;border:1px solid var(--edge2);overflow:hidden;position:relative}
+.tile .ti-dir{position:absolute;top:5px;left:7px;font-size:13px;font-weight:800;line-height:1}
+.tile .ti-meter{flex:none;width:52px;height:5px;border-radius:3px;background:#0f1218;border:1px solid var(--edge2);overflow:hidden;position:relative}
 .tile .ti-meter-fill{position:absolute;left:0;top:0;bottom:0;width:0;background:linear-gradient(90deg,var(--ok),#e8d44b 80%,#ffcf4a);transition:width .08s linear}
 .tile .ti-meter.clip .ti-meter-fill{background:var(--bad);width:100%!important}
 .tile.drag{opacity:.4}
@@ -1541,17 +1543,16 @@ function tileEl(b) {
   const cat = String(b.category || "x").replace(/[^a-z0-9_]/gi, "");
   const t = el("div", "tile c-" + cat + (STRUCT.has(b.category) ? " node" : "") + (b.enabled ? "" : " off"));
   const key = b.path + "/" + b.block; t.dataset.b = key;
+  const label = b.name || b.model || catLabel(b.category) || b.category || "";
   const ic = el("span", "ic"); ic.append(iconSvg(b.category)); t.append(ic);
-  if (STRUCT.has(b.category)) {
-    t.append(el("span", "ti-nm", b.name || b.category));
-  } else {
-    t.append(el("span", "ti-cat", catLabel(b.category)), el("span", "ti-nm", b.name || b.model || ""));
+  if (!STRUCT.has(b.category)) {
     t.append(el("span", "ti-dir"));                        // adjective-search arrow slot
     if (b.category === "input" || b.category === "output")
       { const m = el("span", "ti-meter ti-meter-" + (b.category === "input" ? "in" : "out")); m.append(el("span", "ti-meter-fill")); t.append(m); }
     if (!NO_BYPASS.has(b.category)) t.append(el("span", "ti-byp"));
   }
-  t.title = b.model || b.name || "";
+  t.title = label;                                         // the name lives in the hover + the sidebar, not on the tile
+  t.setAttribute("aria-label", label);
   if (key === SEL) t.classList.add("sel");
   t.onclick = () => { if (down) return; selectTile(key); };
   return t;
