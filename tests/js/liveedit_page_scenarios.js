@@ -1240,6 +1240,29 @@ const drag = (k, id, ...ys) => { k.svg.fire("pointerdown", { button: 0, clientY:
     ok("S53 the drop reorders via /move-block", !!req && req.body.src === 1 && req.body.dst === 3, JSON.stringify(req && req.body));
   }
 
+  { // S54: native add/swap — an empty "add" slot on each path opens the model
+    //       pane in ADD mode targeting that path (appends, even a same-category
+    //       model); selecting a block keeps the pane in SWAP mode (S49).
+    const x = boot();
+    x.sse(State([Blk({ block: 1, category: "amp", model: "HD2_A", name: "Amp" }, [P_({})])]));
+    x.setWide(true);
+    x.posts.find((p) => p.url === "/models").reply(200, { amp: [{ id: "HD2_B", name: "Brit" }], delay: [{ id: "HD2_D", name: "Tape" }] });
+    await x.tick();
+    const addslot = x.ids.canvascol.find((e) => e._cls.has("addslot"))[0];
+    ok("S54 an empty add slot renders on the path", !!addslot, "no addslot");
+    addslot.onclick();                                  // enter ADD mode for path 0
+    await x.tick();
+    ok("S54 the pane heading says it is adding to that path",
+      x.ids.modelpane.find((e) => e._cls.has("pane-hd"))[0].textContent === "Add a block to Path 1",
+      x.ids.modelpane.find((e) => e._cls.has("pane-hd"))[0].textContent);
+    const brit = x.ids.modelpane.find((e) => e.tagName === "button" && e._cls && e._cls.has("pz")).find((b) => b.textContent === "Brit");
+    brit.onclick();
+    const add = x.posts.find((p) => p.url === "/add-block");
+    ok("S54 picking in add-mode APPENDS to that path (no swap, even same category)",
+      !!add && add.body.path === 0 && add.body.model_id === "HD2_B" && !x.posts.find((p) => p.url === "/swap"),
+      JSON.stringify(add && add.body) + " swap=" + !!x.posts.find((p) => p.url === "/swap"));
+  }
+
   console.log(fails ? `\n${fails} FAILED` : "\nall page scenarios pass");
   process.exit(fails ? 1 : 0);
 })();

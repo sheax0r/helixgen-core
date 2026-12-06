@@ -420,6 +420,13 @@ body.down main{opacity:.55}
 .tile.hl-down{box-shadow:0 0 0 2px var(--down),0 0 15px var(--down-glow)}
 .tile.hl-down .ti-dir{color:var(--down)}
 .tile.hl-off{opacity:.3;filter:grayscale(.6)}
+/* native empty "add" slot: tap to add a block to this path (dashed, icon-only) */
+.addslot{align-self:center;flex:none;display:flex;align-items:center;justify-content:center;
+  width:78px;min-height:60px;margin-left:12px;border:1px dashed var(--edge2);border-radius:12px;
+  color:var(--faint);cursor:pointer;background:rgba(127,155,255,.03);
+  transition:border-color .12s,color .12s,background .12s;user-select:none;-webkit-user-select:none}
+.addslot:hover,.addslot:focus-visible{border-color:#5b8cff;color:#9fb4ff;background:rgba(91,140,255,.08);outline:none}
+.addslot-plus{font-size:26px;font-weight:300;line-height:1}
 /* focus panel: the selected block's full controls, docked below the canvas */
 #focus{margin-top:30px;border-top:1px solid var(--edge2);padding-top:20px}
 #focus .blk{min-width:0}
@@ -1541,6 +1548,7 @@ const CAT_ORDER = ["amp", "preamp", "cab", "cab_ir_interp", "ir", "distortion", 
   "eq", "modulation", "delay", "reverb", "pitch", "wah", "filter", "volume", "send", "looper"];
 function catRank(c) { const i = CAT_ORDER.indexOf(c); return i < 0 ? 99 : i; }
 let SEL = null;                   // selected block key "path/block", or null
+let ADD_PATH = null;              // when set, the model pane is in ADD mode targeting this path (native empty-slot tap)
 const BLOCKS = new Map();         // "path/block" -> block object (rebuilt each render)
 function tileEl(b) {
   const cat = String(b.category || "x").replace(/[^a-z0-9_]/gi, "");
@@ -1562,11 +1570,24 @@ function tileEl(b) {
 }
 function tileFor(key) { const cv = $("flowcanvas"); return cv && cv.querySelector('.tile[data-b="' + key + '"]'); }
 function selectTile(key) {
-  SEL = key;
+  SEL = key; ADD_PATH = null;       // selecting a block leaves add-mode (the pane shows SWAP for it)
   const cv = $("flowcanvas");
   if (cv) { cv.querySelectorAll(".tile.sel").forEach((n) => n.classList.remove("sel"));
     const n = cv.querySelector('.tile[data-b="' + key + '"]'); if (n) n.classList.add("sel"); }
   renderFocus();
+  if (panesMQ.matches) mountModelPane();   // reflect the selected block (swap context) in the persistent model pane
+}
+// a native empty "add" slot: tap it to open the model browser targeting THIS
+// path (append via /add-block). Not a .tile, so it never arms drag wiring.
+function addSlotEl(path) {
+  const t = el("div", "addslot"); t.append(el("span", "addslot-plus", "+"));
+  t.title = "Add a block to Path " + (path + 1);
+  t.setAttribute("aria-label", t.title); t.setAttribute("role", "button"); t.tabIndex = 0;
+  const open = () => { if (down) return; ADD_PATH = path;
+    if (panesMQ.matches) mountModelPane(); else openAddPicker(path); };
+  t.onclick = open;
+  t.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+  return t;
 }
 function syncTiles() {            // reflect live block.enabled on the tiles (follow-the-device)
   BLOCKS.forEach((b, key) => { const n = tileFor(key); if (n) n.classList.toggle("off", !b.enabled); });
@@ -2677,11 +2698,9 @@ function render() {
   S.paths.forEach((pt) => {
     const sec = el("div", "path"), hd = el("div", "path-hd");
     hd.append(el("b", null, "Path " + (pt.path + 1)), el("i"));
-    const addBtn = el("button", "btn addblk", "+ Add block");
-    addBtn.type = "button"; addBtn.title = "Append a block to this path";
-    addBtn.onclick = () => openAddPicker(pt.path);
-    hd.append(addBtn);
-    sec.append(hd, column(pt.segments));
+    const mainCol = column(pt.segments);
+    mainCol.append(addSlotEl(pt.path));   // native: tap the trailing empty slot to add a block to this path
+    sec.append(hd, mainCol);
     if (pt.extra.length) {
       // a second grid row with its own input stacks tightly under the main one
       // (native reads it as one continuous path — no heavy "second row" header)
@@ -3495,20 +3514,35 @@ async function mountModelPane() {            // persistent center-right pane (S3
   const pane = $("modelpane"); if (!pane) return;
   if (!(await ensureModels())) { pane.textContent = ""; pane.append(el("h3", "pane-hd", "Models"), el("p", "hint", "Could not load the model list.")); return; }
   const sel = SEL && BLOCKS.get(SEL);
-  const cat = PANE_EDITABLE(sel) ? sel.category : null;        // open on the selected block's category
+  // Native, context-driven: tapping an empty add-slot puts the pane in ADD mode
+  // for that path; selecting a block puts it in SWAP mode for that block; with
+  // neither, it's a plain add (to the selected path, else path 0). structSend,
+  // not send: the persistent pane doesn't close on pick, so the one-in-flight
+  // gate stops a double-click adding two blocks.
+  let heading, initialCat, onPick;
+  if (ADD_PATH != null) {
+    heading = "Add a block to Path " + (ADD_PATH + 1);
+    initialCat = null;
+    onPick = (m) => structSend("/add-block", { path: ADD_PATH, model_id: m.id }, "Adding block…");
+  } else if (PANE_EDITABLE(sel)) {
+    heading = "Swap “" + (sel.name || sel.model || "block") + "”";
+    initialCat = sel.category;                                 // open on the selected block's category
+    onPick = (m, pickedCat) => {
+      const s = SEL && BLOCKS.get(SEL);                        // read the live selection at click time
+      if (PANE_EDITABLE(s) && pickedCat === s.category)
+        structSend("/swap", { path: s.path, block: s.block, model_id: m.id }, "Swapping model…");
+      else
+        structSend("/add-block", { path: s ? s.path : 0, model_id: m.id }, "Adding block…");
+    };
+  } else {
+    heading = "Add or swap a block";
+    initialCat = null;
+    onPick = (m) => structSend("/add-block", { path: sel ? sel.path : 0, model_id: m.id }, "Adding block…");
+  }
   pane.textContent = "";
-  pane.append(el("h3", "pane-hd", "Add or swap a block"));
+  pane.append(el("h3", "pane-hd", heading));
   const host = el("div", "modelpane-body"); pane.append(host);
-  buildModelBrowser(host, (m, pickedCat) => {
-    const s = SEL && BLOCKS.get(SEL);                          // read the live selection at click time
-    // structSend, not send: the persistent pane doesn't close on pick, so it
-    // needs the one-in-flight gate to stop a double-click adding two blocks.
-    if (PANE_EDITABLE(s) && pickedCat === s.category) {
-      structSend("/swap", { path: s.path, block: s.block, model_id: m.id }, "Swapping model…");
-    } else {
-      structSend("/add-block", { path: s ? s.path : 0, model_id: m.id }, "Adding block…");
-    }
-  }, cat);
+  buildModelBrowser(host, onPick, initialCat);
 }
 addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeOverlay(); });
 $("load").onclick = openPicker;
