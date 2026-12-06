@@ -1263,6 +1263,23 @@ const drag = (k, id, ...ys) => { k.svg.fire("pointerdown", { button: 0, clientY:
       JSON.stringify(add && add.body) + " swap=" + !!x.posts.find((p) => p.url === "/swap"));
   }
 
+  { // S55: a narrow-mode add-slot tap opens the MODAL only — it must not set the
+    //       add target, or a later resize to wide shows the pane stuck in "Add a
+    //       block…" when the user did nothing (ADD_PATH leak — review finding #1).
+    const x = boot();
+    x.sse(State([Blk({ block: 1, category: "amp", model: "HD2_A", name: "Amp" }, [P_({})])]));
+    const addslot = x.ids.canvascol.find((e) => e._cls.has("addslot"))[0];
+    addslot.onclick();                              // narrow: should open the modal, not arm add-mode
+    const mreq = x.posts.find((p) => p.url === "/models");
+    if (mreq) mreq.reply(200, { amp: [{ id: "HD2_B", name: "Brit" }] });
+    await x.tick();
+    x.setWide(true);                                // now the persistent pane mounts
+    await x.tick();
+    const hd = x.ids.modelpane.find((e) => e._cls.has("pane-hd"))[0];
+    ok("S55 a narrow add-slot tap does not leave the wide pane stuck in add-mode",
+      !!hd && !/^Add a block to Path/.test(hd.textContent), hd && hd.textContent);
+  }
+
   console.log(fails ? `\n${fails} FAILED` : "\nall page scenarios pass");
   process.exit(fails ? 1 : 0);
 })();

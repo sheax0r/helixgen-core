@@ -1583,8 +1583,10 @@ function addSlotEl(path) {
   const t = el("div", "addslot"); t.append(el("span", "addslot-plus", "+"));
   t.title = "Add a block to Path " + (path + 1);
   t.setAttribute("aria-label", t.title); t.setAttribute("role", "button"); t.tabIndex = 0;
-  const open = () => { if (down) return; ADD_PATH = path;
-    if (panesMQ.matches) mountModelPane(); else openAddPicker(path); };
+  // wide: arm add-mode in the persistent pane; narrow: the modal owns it, so
+  // never set ADD_PATH there (it would leak into the pane on a later resize).
+  const open = () => { if (down) return;
+    if (panesMQ.matches) { ADD_PATH = path; mountModelPane(); } else openAddPicker(path); };
   t.onclick = open;
   t.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
   return t;
