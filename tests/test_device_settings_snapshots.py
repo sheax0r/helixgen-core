@@ -11,6 +11,7 @@ from click.testing import CliRunner
 
 from helixgen.cli import cli
 from helixgen.device import HelixError
+from helixgen.device.client import PropertyUnavailable
 from helixgen.device import settings as S
 
 
@@ -39,14 +40,13 @@ def _pdef(key):
 class FakeDev:
     """A fake HelixClient: canned property values, recorded writes."""
 
-    def __init__(self, values=None, undefined=(), reject=(), drop_after=None):
+    def __init__(self, values=None, undefined=(), reject=(), lost=()):
         self._values = dict(values or {})
-        self._undefined = set(undefined)
-        self._reject = set(reject)
+        self._undefined = set(undefined)   # firmware-undefined -> PropertyUnavailable
+        self._reject = set(reject)         # device NAKs the write (set_property False)
+        self._lost = set(lost)             # transport drop -> HelixError, socket stays live
         self.writes = []
-        self.sock = object()
-        self._drop_after = drop_after  # kill the socket after N get_property reads
-        self._reads = 0
+        self.sock = object()               # the real client keeps a live socket on drop
 
     def __call__(self, *a, **k):  # HelixClient(ip, port) -> self
         return self
@@ -62,17 +62,17 @@ class FakeDev:
 
     def get_property_def(self, key):
         if key in self._undefined:
-            raise HelixError(f"{key} not defined on this device's firmware")
+            raise PropertyUnavailable(f"{key} not defined on this firmware")
+        if key in self._lost:
+            raise HelixError("device connection lost after reconnect attempts")
         return _pdef(key)
 
     def get_property(self, key):
         if key in self._undefined:
-            raise HelixError(f"{key} not defined on this device's firmware")
-        val = S.PropertyValue(key=key, type="f", value=self._values[key])
-        self._reads += 1
-        if self._drop_after is not None and self._reads >= self._drop_after:
-            self.sock = None  # reconnect exhausted
-        return val
+            raise PropertyUnavailable(f"{key} not defined on this firmware")
+        if key in self._lost:
+            raise HelixError("device connection lost after reconnect attempts")
+        return S.PropertyValue(key=key, type="f", value=self._values[key])
 
     def set_property(self, key, typ, value):
         self.writes.append((key, typ, value))
@@ -225,8 +225,9 @@ def test_restore_all_match_writes_nothing(monkeypatch, tmp_path):
 
 def test_restore_reports_incomplete_on_lost_connection(monkeypatch, tmp_path):
     _write_snap(tmp_path, "levels", {Q: -3.0, X: -2.0, S_: -1.5})
-    # socket dies right after the first read; the remaining keys are not touched
-    fake = FakeDev({Q: -6.0, X: -6.0, S_: -6.0}, drop_after=1)
+    # the real client raises HelixError (socket still live) when reconnect is
+    # exhausted mid-restore — distinct from a firmware-undefined PropertyUnavailable
+    fake = FakeDev({Q: -6.0, X: -6.0, S_: -6.0}, lost=[X])
     _patch(monkeypatch, fake)
     r = _run("device", "settings", "restore", "levels")
     # a half-done restore (a mutation) must be loud: nonzero + a clear note

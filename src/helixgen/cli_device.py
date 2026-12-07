@@ -1624,6 +1624,7 @@ def device_settings_restore(name, only, dir_, dry_run, as_json, ip, port):
     device rejects is a per-key error that doesn't abort the rest.
     """
     from helixgen.device import settings as S
+    from helixgen.device.client import PropertyUnavailable
     HelixClient, HelixError = _client()
 
     root = Path(dir_).expanduser() if dir_ else _settings_snapshots_root()
@@ -1653,12 +1654,16 @@ def device_settings_restore(name, only, dir_, dry_run, as_json, ip, port):
                 try:
                     d = h.get_property_def(k)
                     v = h.get_property(k)
-                except (HelixError, ValueError) as e:
+                except (PropertyUnavailable, ValueError) as e:
+                    # firmware doesn't define this key (or a bad value): skip it,
+                    # never fatal — the rest of the restore still applies.
                     skipped.append((k, str(e)))
-                    if h.sock is None:
-                        aborted = k
-                        break
                     continue
+                except HelixError as e:
+                    # a transport failure (connection dropped, reconnect
+                    # exhausted) — a half-done restore must stop and be loud.
+                    aborted = (k, str(e))
+                    break
                 if v.value == want:
                     unchanged += 1
                 else:
@@ -1667,15 +1672,15 @@ def device_settings_restore(name, only, dir_, dry_run, as_json, ip, port):
                     if not dry_run:
                         try:
                             ok = h.set_property(k, d.type, want)
-                        except (HelixError, ValueError) as e:
+                        except ValueError as e:
                             errors.append((k, str(e)))
-                            ok = True  # already recorded; don't double-count
+                        except HelixError as e:
+                            errors.append((k, str(e)))
+                            aborted = (k, str(e))
+                            break
                         else:
                             if not ok:
                                 errors.append((k, "device did not confirm the write"))
-                if h.sock is None:
-                    aborted = k
-                    break
     except HelixError as e:
         raise click.ClickException(str(e)) from e
     except OSError as e:
@@ -1691,7 +1696,7 @@ def device_settings_restore(name, only, dir_, dry_run, as_json, ip, port):
             "unchanged": unchanged,
             "skipped": [k for k, _ in skipped],
             "errors": [{"key": k, "reason": r} for k, r in errors],
-            "aborted_at": aborted,
+            "aborted_at": aborted[0] if aborted else None,
         }, indent=2))
     else:
         verb = "would change" if dry_run else "changed"
@@ -1709,14 +1714,14 @@ def device_settings_restore(name, only, dir_, dry_run, as_json, ip, port):
         click.echo(tail)
         if aborted:
             click.echo(f"connection lost — restore incomplete, stopped at "
-                       f"{aborted}; re-run to finish")
+                       f"{aborted[0]}; re-run to finish")
 
     if errors or aborted:
         parts = []
         if errors:
             parts.append("failed to write: " + ", ".join(k for k, _ in errors))
         if aborted:
-            parts.append(f"restore incomplete (connection lost at {aborted})")
+            parts.append(f"restore incomplete (connection lost at {aborted[0]})")
         raise click.ClickException("; ".join(parts))
 
 
