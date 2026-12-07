@@ -39,12 +39,14 @@ def _pdef(key):
 class FakeDev:
     """A fake HelixClient: canned property values, recorded writes."""
 
-    def __init__(self, values=None, undefined=(), reject=()):
+    def __init__(self, values=None, undefined=(), reject=(), drop_after=None):
         self._values = dict(values or {})
         self._undefined = set(undefined)
         self._reject = set(reject)
         self.writes = []
         self.sock = object()
+        self._drop_after = drop_after  # kill the socket after N get_property reads
+        self._reads = 0
 
     def __call__(self, *a, **k):  # HelixClient(ip, port) -> self
         return self
@@ -66,7 +68,11 @@ class FakeDev:
     def get_property(self, key):
         if key in self._undefined:
             raise HelixError(f"{key} not defined on this device's firmware")
-        return S.PropertyValue(key=key, type="f", value=self._values[key])
+        val = S.PropertyValue(key=key, type="f", value=self._values[key])
+        self._reads += 1
+        if self._drop_after is not None and self._reads >= self._drop_after:
+            self.sock = None  # reconnect exhausted
+        return val
 
     def set_property(self, key, typ, value):
         self.writes.append((key, typ, value))
@@ -215,6 +221,18 @@ def test_restore_all_match_writes_nothing(monkeypatch, tmp_path):
     r = _run("device", "settings", "restore", "levels")
     assert r.exit_code == 0, r.output
     assert fake.writes == []
+
+
+def test_restore_reports_incomplete_on_lost_connection(monkeypatch, tmp_path):
+    _write_snap(tmp_path, "levels", {Q: -3.0, X: -2.0, S_: -1.5})
+    # socket dies right after the first read; the remaining keys are not touched
+    fake = FakeDev({Q: -6.0, X: -6.0, S_: -6.0}, drop_after=1)
+    _patch(monkeypatch, fake)
+    r = _run("device", "settings", "restore", "levels")
+    # a half-done restore (a mutation) must be loud: nonzero + a clear note
+    assert r.exit_code != 0
+    assert "connection" in r.output.lower() or "incomplete" in r.output.lower()
+    assert fake.writes == [(Q, "f", -3.0)]  # only the first target was applied
 
 
 def test_restore_help_carries_contract():

@@ -1645,6 +1645,7 @@ def device_settings_restore(name, only, dir_, dry_run, as_json, ip, port):
     unchanged = 0
     skipped: list = []       # (key, reason)
     errors: list = []        # (key, reason)
+    aborted = None           # key we stopped at when the connection dropped
     try:
         with HelixClient(ip, port) as h:
             for k in targets:
@@ -1655,6 +1656,7 @@ def device_settings_restore(name, only, dir_, dry_run, as_json, ip, port):
                 except (HelixError, ValueError) as e:
                     skipped.append((k, str(e)))
                     if h.sock is None:
+                        aborted = k
                         break
                     continue
                 if v.value == want:
@@ -1672,6 +1674,7 @@ def device_settings_restore(name, only, dir_, dry_run, as_json, ip, port):
                             if not ok:
                                 errors.append((k, "device did not confirm the write"))
                 if h.sock is None:
+                    aborted = k
                     break
     except HelixError as e:
         raise click.ClickException(str(e)) from e
@@ -1688,6 +1691,7 @@ def device_settings_restore(name, only, dir_, dry_run, as_json, ip, port):
             "unchanged": unchanged,
             "skipped": [k for k, _ in skipped],
             "errors": [{"key": k, "reason": r} for k, r in errors],
+            "aborted_at": aborted,
         }, indent=2))
     else:
         verb = "would change" if dry_run else "changed"
@@ -1703,10 +1707,17 @@ def device_settings_restore(name, only, dir_, dry_run, as_json, ip, port):
         if errors:
             tail += f", {len(errors)} error(s)"
         click.echo(tail)
+        if aborted:
+            click.echo(f"connection lost — restore incomplete, stopped at "
+                       f"{aborted}; re-run to finish")
 
-    if errors:
-        raise click.ClickException(
-            "failed to write: " + ", ".join(k for k, _ in errors))
+    if errors or aborted:
+        parts = []
+        if errors:
+            parts.append("failed to write: " + ", ".join(k for k, _ in errors))
+        if aborted:
+            parts.append(f"restore incomplete (connection lost at {aborted})")
+        raise click.ClickException("; ".join(parts))
 
 
 @device.group(name="globaleq")
