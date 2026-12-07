@@ -615,6 +615,11 @@ def connect_error(ip: str, port: int = RPC_PORT, *,
     return _connect_probe(ip, port, timeout=timeout)[0]
 
 
+#: Hard ceiling on connect-retry tries, so a bad config can't hang a verb for
+#: hours or overflow the backoff exponent. 20 × max_delay (default 4s) ≈ 80s.
+_MAX_CONNECT_RETRY_ATTEMPTS = 20
+
+
 def connect_retry(ip: str, port: int = RPC_PORT, *, attempts: int = 4,
                   base_delay: float = 0.5, max_delay: float = 4.0,
                   timeout: float = 2.0) -> Optional[str]:
@@ -626,13 +631,16 @@ def connect_retry(ip: str, port: int = RPC_PORT, *, attempts: int = 4,
     immediately for a non-retryable failure, or the last reason after
     ``attempts`` tries. ``attempts <= 1`` disables retry (one probe, no sleep).
     Never raises."""
-    tries = max(1, attempts)
+    # Cap the try count: a pathological `attempts` (e.g. a fat-fingered 5000)
+    # would otherwise hang a verb for hours of real probes, and a runaway `2**n`
+    # eventually overflows float. 20 tries × max_delay is a generous ceiling.
+    tries = min(max(1, attempts), _MAX_CONNECT_RETRY_ATTEMPTS)
     reason: Optional[str] = None
     for n in range(tries):
         reason, retryable = _connect_probe(ip, port, timeout=timeout)
         if reason is None or not retryable or n == tries - 1:
             return reason
-        delay = min(base_delay * (2 ** n), max_delay)
+        delay = min(base_delay * (2 ** min(n, 30)), max_delay)
         # jitter DOWNWARD so a sleep never exceeds max_delay
         time.sleep(delay * random.uniform(0.75, 1.0))
     return reason

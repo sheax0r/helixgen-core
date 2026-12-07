@@ -99,6 +99,21 @@ def test_backoff_capped(monkeypatch):
     assert all(s <= 4.0 for s in sleeps)
 
 
+def test_attempts_capped_to_avoid_hang(monkeypatch):
+    """A pathological `attempts` must not loop thousands of times (hours of
+    real probes) nor overflow `2**n`. connect_retry caps the try count."""
+    timeout = ("TCP connect timed out — ...", True)
+    probe, calls = _fake_probe([timeout])
+    monkeypatch.setattr(discovery, "_connect_probe", probe)
+    monkeypatch.setattr(discovery.time, "sleep", lambda s: None)
+
+    why = discovery.connect_retry("1.2.3.4", 2002, attempts=1000,
+                                  base_delay=0.5, max_delay=4.0, timeout=2.0)
+
+    assert why is not None
+    assert calls["n"] <= 20
+
+
 def test_connect_error_contract_preserved(monkeypatch):
     """connect_error still returns just the reason string (delegates to probe)."""
     probe, _ = _fake_probe([("connection refused — ...", False)])

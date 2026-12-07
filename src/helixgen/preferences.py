@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 import os
 import sys
 from dataclasses import dataclass, field
@@ -484,7 +485,11 @@ def _lenient_nonneg(raw: Any, default: float) -> float:
         value = float(raw)
     except (TypeError, ValueError):
         return default
-    return value if value >= 0 else default
+    # reject inf/nan: inf would pass `>= 0` and then crash int(round(inf)),
+    # and an inf delay would uncap the backoff sleep.
+    if not math.isfinite(value) or value < 0:
+        return default
+    return value
 
 
 def _parse_connect_retry(raw: Any) -> ConnectRetry:
