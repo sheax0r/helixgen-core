@@ -1599,6 +1599,116 @@ def device_settings_save(name, keys, all_keys_flag, dir_, as_json, ip, port):
         click.echo(f"saved {len(captured)} setting(s) to {path}")
 
 
+@device_settings.command(name="restore")
+@click.argument("name")
+@click.option("--only", "only", multiple=True,
+              help="Restore just these keys (a subset of the snapshot).")
+@click.option("--dir", "dir_", default=None,
+              help="Snapshot dir (default $HELIXGEN_SETTINGS_SNAPSHOTS, "
+                   "else <home>/settings-snapshots).")
+@click.option("--dry-run", "dry_run", is_flag=True, default=False,
+              help="Preview the diff and write nothing (takes no device lock).")
+@click.option("--json", "as_json", is_flag=True, default=False,
+              help="Emit as JSON.")
+@_device_option
+@_locked("globals", verb="settings restore",
+         when=lambda kw: () if kw.get("dry_run") else ("globals",),
+         note="With --dry-run this reads the device to preview the diff and "
+              "takes no lock.")
+def device_settings_restore(name, only, dir_, dry_run, as_json, ip, port):
+    """Reapply a saved settings snapshot to the device.
+
+    Reads each saved key's live value, and (unless --dry-run) writes back only
+    the keys whose live value differs. --only restores a subset. A saved key
+    the current firmware doesn't define is skipped with a warning; a write the
+    device rejects is a per-key error that doesn't abort the rest.
+    """
+    from helixgen.device import settings as S
+    HelixClient, HelixError = _client()
+
+    root = Path(dir_).expanduser() if dir_ else _settings_snapshots_root()
+    path = root / f"{name}.json"
+    if not path.is_file():
+        raise click.ClickException(f"no such settings snapshot {name!r} in {root}")
+    saved = (json.loads(path.read_text()) or {}).get("keys") or {}
+
+    if only:
+        unknown = [k for k in only if k not in saved]
+        if unknown:
+            raise click.ClickException(
+                f"snapshot {name!r} has no key(s): {', '.join(unknown)}")
+        targets = list(only)
+    else:
+        targets = list(saved)
+
+    changed: list = []       # (key, from_display, to_display)
+    unchanged = 0
+    skipped: list = []       # (key, reason)
+    errors: list = []        # (key, reason)
+    try:
+        with HelixClient(ip, port) as h:
+            for k in targets:
+                want = saved[k]["value"]
+                try:
+                    d = h.get_property_def(k)
+                    v = h.get_property(k)
+                except (HelixError, ValueError) as e:
+                    skipped.append((k, str(e)))
+                    if h.sock is None:
+                        break
+                    continue
+                if v.value == want:
+                    unchanged += 1
+                else:
+                    to_disp = saved[k].get("display", str(want))
+                    changed.append((k, S.render_value(d, v.value), to_disp))
+                    if not dry_run:
+                        try:
+                            ok = h.set_property(k, d.type, want)
+                        except (HelixError, ValueError) as e:
+                            errors.append((k, str(e)))
+                            ok = True  # already recorded; don't double-count
+                        else:
+                            if not ok:
+                                errors.append((k, "device did not confirm the write"))
+                if h.sock is None:
+                    break
+    except HelixError as e:
+        raise click.ClickException(str(e)) from e
+    except OSError as e:
+        raise click.ClickException(str(e)) from e
+
+    for k, reason in skipped:
+        click.echo(f"skipped {k}: {reason}", err=True)
+
+    if as_json:
+        click.echo(json.dumps({
+            "dry_run": dry_run,
+            "changed": [{"key": k, "from": f, "to": t} for k, f, t in changed],
+            "unchanged": unchanged,
+            "skipped": [k for k, _ in skipped],
+            "errors": [{"key": k, "reason": r} for k, r in errors],
+        }, indent=2))
+    else:
+        verb = "would change" if dry_run else "changed"
+        if changed:
+            click.echo(f"{verb} {len(changed)} setting(s):")
+            for k, frm, to in changed:
+                click.echo(f"  {k}: {frm} -> {to}")
+        else:
+            click.echo("already matches; nothing to write")
+        tail = f"{unchanged} unchanged"
+        if skipped:
+            tail += f", {len(skipped)} skipped"
+        if errors:
+            tail += f", {len(errors)} error(s)"
+        click.echo(tail)
+
+    if errors:
+        raise click.ClickException(
+            "failed to write: " + ", ".join(k for k, _ in errors))
+
+
 @device.group(name="globaleq")
 def device_globaleq() -> None:
     """Write the device's **Global EQ** over the network (no Stadium app).

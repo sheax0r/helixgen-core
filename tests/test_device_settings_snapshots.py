@@ -18,6 +18,16 @@ from helixgen.device import settings as S
 def _env(monkeypatch, tmp_path):
     monkeypatch.setenv("HELIXGEN_HELIX_IP", "10.0.0.99")
     monkeypatch.setenv("HELIXGEN_SETTINGS_SNAPSHOTS", str(tmp_path))
+    # keep the advisory `globals` lock restore takes out of the real ~/.helixgen
+    monkeypatch.setenv("HELIXGEN_HOME", str(tmp_path / "home"))
+
+
+def _write_snap(tmp_path, name, keys):
+    (tmp_path / f"{name}.json").write_text(json.dumps({
+        "serial": "SN1", "firmware": "1.4.1",
+        "captured": "2026-12-06T00:00:00+00:00",
+        "keys": {k: {"value": v, "display": str(v)} for k, v in keys.items()},
+    }))
 
 
 def _pdef(key):
@@ -123,3 +133,90 @@ def test_save_unreadable_key_does_not_abort(monkeypatch, tmp_path):
     data = json.loads((tmp_path / "levels.json").read_text())
     assert set(data["keys"]) == {"global.out.level.qtr", "global.out.level.spdif"}
     assert "global.out.level.xlr" in r.output  # warned on the skip
+
+
+# ----------------------------------------------------------------- restore
+
+Q = "global.out.level.qtr"
+X = "global.out.level.xlr"
+S_ = "global.out.level.spdif"
+
+
+def test_restore_writes_only_differing_keys(monkeypatch, tmp_path):
+    _write_snap(tmp_path, "levels", {Q: -3.0, X: 0.0, S_: -1.5})
+    fake = FakeDev({Q: -6.0, X: 0.0, S_: -1.5})  # only qtr differs
+    _patch(monkeypatch, fake)
+    r = _run("device", "settings", "restore", "levels")
+    assert r.exit_code == 0, r.output
+    assert fake.writes == [(Q, "f", -3.0)]
+    assert "1" in r.output  # one changed
+
+
+def test_restore_dry_run_writes_nothing(monkeypatch, tmp_path):
+    _write_snap(tmp_path, "levels", {Q: -3.0})
+    fake = FakeDev({Q: -6.0})
+    _patch(monkeypatch, fake)
+    r = _run("device", "settings", "restore", "levels", "--dry-run")
+    assert r.exit_code == 0, r.output
+    assert fake.writes == []
+    assert Q in r.output
+
+
+def test_restore_only_subset(monkeypatch, tmp_path):
+    _write_snap(tmp_path, "levels", {Q: -3.0, X: -2.0})
+    fake = FakeDev({Q: -6.0, X: -6.0})  # both differ
+    _patch(monkeypatch, fake)
+    r = _run("device", "settings", "restore", "levels", "--only", Q)
+    assert r.exit_code == 0, r.output
+    assert fake.writes == [(Q, "f", -3.0)]  # xlr not touched
+
+
+def test_restore_only_unknown_key_errors(monkeypatch, tmp_path):
+    _write_snap(tmp_path, "levels", {Q: -3.0})
+    fake = FakeDev({Q: -6.0})
+    _patch(monkeypatch, fake)
+    r = _run("device", "settings", "restore", "levels", "--only", "global.nope")
+    assert r.exit_code != 0
+    assert "global.nope" in r.output
+    assert fake.writes == []
+
+
+def test_restore_firmware_undefined_key_skipped(monkeypatch, tmp_path):
+    _write_snap(tmp_path, "levels", {Q: -3.0, X: 0.0})
+    fake = FakeDev({Q: -6.0}, undefined=[X])
+    _patch(monkeypatch, fake)
+    r = _run("device", "settings", "restore", "levels")
+    assert r.exit_code == 0, r.output
+    assert fake.writes == [(Q, "f", -3.0)]
+    assert X in r.output  # warned on the skip
+
+
+def test_restore_missing_snapshot_errors(monkeypatch, tmp_path):
+    _patch(monkeypatch, FakeDev({}))
+    r = _run("device", "settings", "restore", "ghost")
+    assert r.exit_code != 0
+    assert "ghost" in r.output
+
+
+def test_restore_write_rejected_is_per_key_error(monkeypatch, tmp_path):
+    _write_snap(tmp_path, "levels", {Q: -3.0, S_: -1.5})
+    fake = FakeDev({Q: -6.0, S_: -6.0}, reject=[Q])  # both differ, qtr rejected
+    _patch(monkeypatch, fake)
+    r = _run("device", "settings", "restore", "levels")
+    assert r.exit_code != 0  # a rejected write is a real error
+    assert (S_, "f", -1.5) in fake.writes  # the other key still applied
+    assert Q in r.output
+
+
+def test_restore_all_match_writes_nothing(monkeypatch, tmp_path):
+    _write_snap(tmp_path, "levels", {Q: -3.0})
+    fake = FakeDev({Q: -3.0})  # already matches
+    _patch(monkeypatch, fake)
+    r = _run("device", "settings", "restore", "levels")
+    assert r.exit_code == 0, r.output
+    assert fake.writes == []
+
+
+def test_restore_help_carries_contract():
+    out = _run("device", "settings", "restore", "--help").output
+    assert "dry-run" in out and "--only" in out
