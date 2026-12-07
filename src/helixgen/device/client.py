@@ -199,7 +199,10 @@ class _RawOps:
 class HelixClient:
     def __init__(self, ip: Optional[str] = None, port: int = 2002,
                  *, connect_settle: float = 0.6, rpc_timeout: float = 2.0,
-                 reconnect_tries: int = 3, reconnect_backoff: float = 0.5):
+                 reconnect_tries: int = 3, reconnect_backoff: float = 0.5,
+                 connect_retry_attempts: int = 4,
+                 connect_retry_base_delay: float = 0.5,
+                 connect_retry_max_delay: float = 4.0):
         if ip is None:
             # #74 resolution chain ($HELIXGEN_HELIX_IP > persisted device
             # record) — there is NO hardcoded default IP. Fails fast with
@@ -218,6 +221,12 @@ class HelixClient:
         # network stack is flaky). Backoff grows per attempt.
         self.reconnect_tries = reconnect_tries
         self.reconnect_backoff = reconnect_backoff
+        # bounded retry of the connect-time TCP preflight: rides out a transient
+        # drop that is back a few seconds later (the flaky Stadium LAN). Defaults
+        # mirror preferences.ConnectRetry; the CLI resolves per-session overrides.
+        self.connect_retry_attempts = connect_retry_attempts
+        self.connect_retry_base_delay = connect_retry_base_delay
+        self.connect_retry_max_delay = connect_retry_max_delay
         self._rid = itertools.count(1000)
         # the request id of the most recent RPC sent (None before the first).
         # The device echoes edit-buffer writes on the 2001 stream with `seq`
@@ -297,7 +306,12 @@ class HelixClient:
 
         self._load_zmq()       # a missing extra stays the first error
         self._load_msgpack()
-        why = discovery.connect_error(self.ip, self.port)
+        why = discovery.connect_retry(
+            self.ip, self.port,
+            attempts=self.connect_retry_attempts,
+            base_delay=self.connect_retry_base_delay,
+            max_delay=self.connect_retry_max_delay,
+            timeout=self.rpc_timeout)
         if why:
             raise HelixError(
                 f"no Helix Stadium reachable at {self.ip}:{self.port} — {why}")
