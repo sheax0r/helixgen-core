@@ -177,6 +177,15 @@ def _snapshot_root() -> Path:
     return Path(env).expanduser() if env else helixgen_home() / "backup"
 
 
+def _settings_snapshots_root() -> Path:
+    """Where settings snapshots live: $HELIXGEN_SETTINGS_SNAPSHOTS, else
+    <home>/settings-snapshots."""
+    from helixgen.home import helixgen_home
+    env = os.environ.get("HELIXGEN_SETTINGS_SNAPSHOTS")
+    return (Path(env).expanduser() if env
+            else helixgen_home() / "settings-snapshots")
+
+
 def _snapshot_at_ref(root: Path, git_ref: str):
     """Materialise the snapshot tree as of ``git_ref`` into a temp dir.
 
@@ -1516,6 +1525,78 @@ def device_settings_set(key, value, ip, port):
     if not ok:
         raise click.ClickException(f"device did not confirm the write to {key}")
     click.echo(f"{key} = {S.render_value(d, readback.value)}  ({d.name})")
+
+
+@device_settings.command(name="save")
+@click.argument("name")
+@click.option("--keys", "keys", multiple=True,
+              help="Capture these keys instead of the output-level default.")
+@click.option("--all", "all_keys_flag", is_flag=True, default=False,
+              help="Capture every readable Global-Settings key.")
+@click.option("--dir", "dir_", default=None,
+              help="Snapshot dir (default $HELIXGEN_SETTINGS_SNAPSHOTS, "
+                   "else <home>/settings-snapshots).")
+@click.option("--json", "as_json", is_flag=True, default=False,
+              help="Emit as JSON.")
+@_device_option
+@_reads("globals")
+def device_settings_save(name, keys, all_keys_flag, dir_, as_json, ip, port):
+    """Save Global-Settings to a named local file (a settings snapshot).
+
+    The default capture is the output level keys
+    (global.out.level.{qtr,xlr,spdif}); `--keys` picks an explicit set and
+    `--all` grabs every readable key. A key the device can't read is skipped
+    with a warning, never aborting the save. Reapply with `settings restore`.
+    """
+    from helixgen.device import settings as S
+    HelixClient, HelixError = _client()
+
+    if keys and all_keys_flag:
+        raise click.ClickException("--keys and --all are mutually exclusive")
+    sel = (S.all_keys() if all_keys_flag
+           else list(keys) if keys else list(S.OUTPUT_LEVEL_KEYS))
+
+    captured: dict = {}
+    skipped: list = []
+    try:
+        with HelixClient(ip, port) as h:
+            info = h.product_info() or {}
+            for k in sel:
+                try:
+                    d = h.get_property_def(k)
+                    v = h.get_property(k)
+                    captured[k] = {"value": v.value,
+                                   "display": S.render_value(d, v.value)}
+                except (HelixError, ValueError) as e:
+                    skipped.append((k, str(e)))
+                if h.sock is None:
+                    break
+    except HelixError as e:
+        raise click.ClickException(str(e)) from e
+    except OSError as e:
+        raise click.ClickException(str(e)) from e
+
+    for k, err in skipped:
+        click.echo(f"skipped {k}: {err}", err=True)
+    if not captured:
+        raise click.ClickException("no settings captured; nothing written")
+
+    root = Path(dir_).expanduser() if dir_ else _settings_snapshots_root()
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / f"{name}.json"
+    payload = {
+        "serial": info.get("serial"),
+        "firmware": info.get("firmware"),
+        "captured": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "keys": captured,
+    }
+    path.write_text(json.dumps(payload, indent=2) + "\n")
+
+    if as_json:
+        click.echo(json.dumps({"path": str(path), "saved": sorted(captured),
+                               "skipped": [k for k, _ in skipped]}, indent=2))
+    else:
+        click.echo(f"saved {len(captured)} setting(s) to {path}")
 
 
 @device.group(name="globaleq")

@@ -90,6 +90,16 @@ def guard_key(key: str) -> None:
         )
 
 
+#: The default set `device settings save` captures: the per-output master
+#: levels (the Volume-knob targets). Phones has no key — it rides the physical
+#: Volume knob / the write-only Phones Global-EQ level — so it is not here.
+OUTPUT_LEVEL_KEYS: List[str] = [
+    "global.out.level.qtr",
+    "global.out.level.xlr",
+    "global.out.level.spdif",
+]
+
+
 def all_keys() -> List[str]:
     out: List[str] = []
     for ks in pages().values():
