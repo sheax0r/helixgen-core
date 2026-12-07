@@ -64,6 +64,7 @@ from __future__ import annotations
 import errno
 import ipaddress
 import os
+import random
 import re
 import select
 import socket
@@ -581,6 +582,28 @@ _REDISCOVER = ("wrong IP, device off, or a stale device record? Re-run "
                "$HELIXGEN_HELIX_IP.")
 
 
+def _connect_probe(ip: str, port: int = RPC_PORT, *,
+                   timeout: float = 2.0) -> Tuple[Optional[str], bool]:
+    """One cheap TCP connect probe. Returns ``(reason, retryable)``: ``reason``
+    is ``None`` on success else the actionable string, and ``retryable`` is
+    ``True`` ONLY for a timeout — the flaky-LAN case worth retrying. A refusal
+    and a Local Network denial are deterministic config faults: not retryable."""
+    try:
+        with socket.create_connection((str(ip), int(port)), timeout=timeout):
+            return None, False
+    except (socket.timeout, TimeoutError):
+        return f"TCP connect timed out after {timeout:g}s — {_REDISCOVER}", True
+    except ConnectionRefusedError:
+        return ("connection refused — the host is up but nothing listens on "
+                "that port: Remote Access disabled on the Stadium, a wrong "
+                "--port, or that address is not a Stadium."), False
+    except OSError as e:
+        if is_local_network_denial(e):
+            return (f"TCP connect failed: {e.strerror or e} "
+                    f"(errno {e.errno}). {LOCAL_NETWORK_HINT}"), False
+        return f"TCP connect failed ({e}) — {_REDISCOVER}", False
+
+
 def connect_error(ip: str, port: int = RPC_PORT, *,
                   timeout: float = 2.0) -> Optional[str]:
     """One cheap TCP connect probe of ``ip:port`` — the canonical "is the
@@ -589,20 +612,30 @@ def connect_error(ip: str, port: int = RPC_PORT, *,
     else a short actionable reason that keeps the failure modes distinct:
     a macOS Local Network denial (hgc-7he), a refusal (host up, port
     closed), a timeout, or any other socket error. Never raises."""
-    try:
-        with socket.create_connection((str(ip), int(port)), timeout=timeout):
-            return None
-    except (socket.timeout, TimeoutError):
-        return f"TCP connect timed out after {timeout:g}s — {_REDISCOVER}"
-    except ConnectionRefusedError:
-        return ("connection refused — the host is up but nothing listens on "
-                "that port: Remote Access disabled on the Stadium, a wrong "
-                "--port, or that address is not a Stadium.")
-    except OSError as e:
-        if is_local_network_denial(e):
-            return (f"TCP connect failed: {e.strerror or e} "
-                    f"(errno {e.errno}). {LOCAL_NETWORK_HINT}")
-        return f"TCP connect failed ({e}) — {_REDISCOVER}"
+    return _connect_probe(ip, port, timeout=timeout)[0]
+
+
+def connect_retry(ip: str, port: int = RPC_PORT, *, attempts: int = 4,
+                  base_delay: float = 0.5, max_delay: float = 4.0,
+                  timeout: float = 2.0) -> Optional[str]:
+    """Bounded retry around :func:`_connect_probe` for the flaky Stadium LAN.
+
+    Retries ONLY the timeout class (``retryable``), sleeping an exponential
+    backoff ``min(base_delay * 2**n, max_delay)`` plus small jitter between
+    tries. Returns ``None`` as soon as a connect succeeds, the reason string
+    immediately for a non-retryable failure, or the last reason after
+    ``attempts`` tries. ``attempts <= 1`` disables retry (one probe, no sleep).
+    Never raises."""
+    tries = max(1, attempts)
+    reason: Optional[str] = None
+    for n in range(tries):
+        reason, retryable = _connect_probe(ip, port, timeout=timeout)
+        if reason is None or not retryable or n == tries - 1:
+            return reason
+        delay = min(base_delay * (2 ** n), max_delay)
+        # jitter DOWNWARD so a sleep never exceeds max_delay
+        time.sleep(delay * random.uniform(0.75, 1.0))
+    return reason
 
 
 def probe_reachable(ip: str, port: int = RPC_PORT, *,
