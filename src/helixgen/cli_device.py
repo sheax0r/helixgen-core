@@ -61,8 +61,24 @@ def _connect(ip, port):
     """
     HelixClient, HelixError = _client()
 
+    # Resolve connect-retry knobs from preferences (env > file > default). A
+    # broken prefs file must not kill every device verb — fall back to the
+    # client's own defaults, which match the preference defaults.
+    retry_kwargs = {}
     try:
-        with HelixClient(ip, port) as h:
+        from helixgen.preferences import load_preferences
+
+        cr = load_preferences().connect_retry
+        retry_kwargs = dict(
+            connect_retry_attempts=cr.attempts,
+            connect_retry_base_delay=cr.base_delay,
+            connect_retry_max_delay=cr.max_delay,
+        )
+    except Exception:
+        retry_kwargs = {}
+
+    try:
+        with HelixClient(ip, port, **retry_kwargs) as h:
             yield h
     except (HelixError, OSError) as e:
         raise click.ClickException(str(e)) from e

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 import os
 import sys
 from dataclasses import dataclass, field
@@ -453,6 +454,67 @@ def _apply_normalization_env(n: Normalization) -> None:
         n.capture_input = env["HELIXGEN_NORMALIZE_CAPTURE_INPUT"]
 
 
+#: Runtime defaults for connect-retry. The flaky Stadium LAN drops a connect
+#: now and then and is back a few seconds later; these ride that out. Kept in
+#: step with HelixClient's constructor defaults (a test pins them equal).
+DEFAULT_CONNECT_RETRY_ATTEMPTS = 4
+DEFAULT_CONNECT_RETRY_BASE_DELAY = 0.5
+DEFAULT_CONNECT_RETRY_MAX_DELAY = 4.0
+
+
+@dataclass
+class ConnectRetry:
+    """How hard to retry a device-connect TCP preflight (timeout class only).
+
+    ``attempts`` counts total tries (``<= 1`` disables retry); backoff grows
+    ``base_delay * 2**n`` capped at ``max_delay``. Read by every device verb,
+    so parsing is LENIENT — a malformed value falls back to its default rather
+    than raising and breaking an unrelated verb."""
+
+    attempts: int = DEFAULT_CONNECT_RETRY_ATTEMPTS
+    base_delay: float = DEFAULT_CONNECT_RETRY_BASE_DELAY
+    max_delay: float = DEFAULT_CONNECT_RETRY_MAX_DELAY
+
+
+def _lenient_nonneg(raw: Any, default: float) -> float:
+    """A non-negative number from ``raw`` (JSON value or env string), else
+    ``default``. Never raises; booleans and negatives fall back."""
+    if raw is None or isinstance(raw, bool):
+        return default
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return default
+    # reject inf/nan: inf would pass `>= 0` and then crash int(round(inf)),
+    # and an inf delay would uncap the backoff sleep.
+    if not math.isfinite(value) or value < 0:
+        return default
+    return value
+
+
+def _parse_connect_retry(raw: Any) -> ConnectRetry:
+    cr = ConnectRetry()
+    if not isinstance(raw, dict):
+        return cr
+    cr.attempts = int(round(_lenient_nonneg(raw.get("attempts"), cr.attempts)))
+    cr.base_delay = _lenient_nonneg(raw.get("base_delay"), cr.base_delay)
+    cr.max_delay = _lenient_nonneg(raw.get("max_delay"), cr.max_delay)
+    return cr
+
+
+def _apply_connect_retry_env(cr: ConnectRetry) -> None:
+    env = os.environ
+    if "HELIXGEN_CONNECT_RETRY_ATTEMPTS" in env:
+        cr.attempts = int(round(_lenient_nonneg(
+            env["HELIXGEN_CONNECT_RETRY_ATTEMPTS"], cr.attempts)))
+    if "HELIXGEN_CONNECT_RETRY_BASE_DELAY" in env:
+        cr.base_delay = _lenient_nonneg(
+            env["HELIXGEN_CONNECT_RETRY_BASE_DELAY"], cr.base_delay)
+    if "HELIXGEN_CONNECT_RETRY_MAX_DELAY" in env:
+        cr.max_delay = _lenient_nonneg(
+            env["HELIXGEN_CONNECT_RETRY_MAX_DELAY"], cr.max_delay)
+
+
 @dataclass
 class MicInput:
     """A standing "I sing while I play" preference.
@@ -526,6 +588,7 @@ class Preferences:
     volume_normalize_baseline: bool = True
     git_commit_tones: str = "auto"
     normalization: Normalization = field(default_factory=Normalization)
+    connect_retry: ConnectRetry = field(default_factory=ConnectRetry)
     # RAW `mic_input` block, parsed by its consumer (`recipe.apply_stored_defaults`)
     # via `_parse_mic_input` — a typo there must not break unrelated verbs
     # (device normalize/calibrate, migrate all call load_preferences). Mirrors
@@ -815,6 +878,7 @@ def load_preferences(path: Path | None = None) -> Preferences:
         volume_normalize_baseline=bool(data.get("volume_normalize_baseline", True)),
         git_commit_tones=_validate_git_commit_tones(data.get("git_commit_tones", "auto")),
         normalization=_parse_normalization(data.get("normalization")),
+        connect_retry=_parse_connect_retry(data.get("connect_retry")),
         mic_input=data.get("mic_input"),  # raw; parsed by consumer (hgc-6en)
         usb_taps=data.get("usb_taps"),
     )
@@ -862,6 +926,7 @@ def load_preferences(path: Path | None = None) -> Preferences:
         )
     # instruments are structured data; not env-overridable (per design doc).
     _apply_normalization_env(prefs.normalization)
+    _apply_connect_retry_env(prefs.connect_retry)
 
     return prefs
 

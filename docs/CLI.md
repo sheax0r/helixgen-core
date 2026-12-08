@@ -544,6 +544,19 @@ like a helixgen bug). Fix: System Settings > Privacy & Security > Local
 Network → enable the terminal app, then quit and restart it. `device
 discover` reports the same hint when every mDNS send / probe connect fails
 that way, instead of "no Helix Stadium found".
+
+**Connect-retry (flaky LAN).** The *timed out* preflight class is retried
+automatically with bounded exponential backoff before a connecting verb
+gives up — the Stadium LAN (USB-attached included) drops a connect now and
+then and is back seconds later. Only the timeout class retries; *refused*
+and the Local-Network-denial class still fail fast (retrying a config error
+just delays the message). Tunable via `connect_retry` in `preferences.json`
+— `attempts` (total tries, default **4**; `1` disables), `base_delay`
+(default **0.5** s), `max_delay` (per-sleep cap, default **4.0** s) — each
+overridable by `HELIXGEN_CONNECT_RETRY_ATTEMPTS` / `_BASE_DELAY` /
+`_MAX_DELAY` (env > file > default). A malformed value falls back to its
+default rather than breaking the verb. This is the connect-time preflight;
+a drop *mid-RPC* is handled separately by the client's bounded auto-reconnect.
 Protocol reference:
 [`helix-protocol.md`](helix-protocol.md).
 

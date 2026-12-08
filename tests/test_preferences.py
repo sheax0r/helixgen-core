@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from helixgen.preferences import (
+    ConnectRetry,
     Instrument,
     Preferences,
     PreferencesError,
@@ -14,6 +15,72 @@ from helixgen.preferences import (
     load_preferences,
     scaffold_default,
 )
+
+
+# ---------------------------------------------------------------------------
+# connect_retry (flaky-LAN connect backoff)
+# ---------------------------------------------------------------------------
+
+
+def test_connect_retry_defaults(tmp_path, monkeypatch):
+    for k in ("HELIXGEN_CONNECT_RETRY_ATTEMPTS", "HELIXGEN_CONNECT_RETRY_BASE_DELAY",
+              "HELIXGEN_CONNECT_RETRY_MAX_DELAY"):
+        monkeypatch.delenv(k, raising=False)
+    prefs = load_preferences(tmp_path / "none.json")
+    assert prefs.connect_retry == ConnectRetry(attempts=4, base_delay=0.5, max_delay=4.0)
+
+
+def test_connect_retry_from_file(tmp_path, monkeypatch):
+    for k in ("HELIXGEN_CONNECT_RETRY_ATTEMPTS", "HELIXGEN_CONNECT_RETRY_BASE_DELAY",
+              "HELIXGEN_CONNECT_RETRY_MAX_DELAY"):
+        monkeypatch.delenv(k, raising=False)
+    path = tmp_path / "preferences.json"
+    path.write_text(json.dumps(
+        {"connect_retry": {"attempts": 2, "base_delay": 1, "max_delay": 8}}))
+    prefs = load_preferences(path)
+    assert prefs.connect_retry == ConnectRetry(attempts=2, base_delay=1.0, max_delay=8.0)
+
+
+def test_connect_retry_env_overrides_file(tmp_path, monkeypatch):
+    path = tmp_path / "preferences.json"
+    path.write_text(json.dumps({"connect_retry": {"attempts": 2}}))
+    monkeypatch.setenv("HELIXGEN_CONNECT_RETRY_ATTEMPTS", "6")
+    prefs = load_preferences(path)
+    assert prefs.connect_retry.attempts == 6
+
+
+def test_connect_retry_non_finite_file_falls_back(tmp_path, monkeypatch):
+    """Infinity/NaN in the file (json.loads accepts those tokens) must fall
+    back, not raise — int(round(inf)) would otherwise crash load_preferences
+    and every unguarded caller of it."""
+    for k in ("HELIXGEN_CONNECT_RETRY_ATTEMPTS", "HELIXGEN_CONNECT_RETRY_BASE_DELAY",
+              "HELIXGEN_CONNECT_RETRY_MAX_DELAY"):
+        monkeypatch.delenv(k, raising=False)
+    path = tmp_path / "preferences.json"
+    path.write_text('{"connect_retry": {"attempts": Infinity, '
+                    '"base_delay": NaN, "max_delay": Infinity}}')
+    prefs = load_preferences(path)  # must not raise
+    assert prefs.connect_retry == ConnectRetry(attempts=4, base_delay=0.5, max_delay=4.0)
+
+
+def test_connect_retry_non_finite_env_falls_back(tmp_path, monkeypatch):
+    monkeypatch.setenv("HELIXGEN_CONNECT_RETRY_ATTEMPTS", "inf")
+    monkeypatch.setenv("HELIXGEN_CONNECT_RETRY_MAX_DELAY", "inf")
+    prefs = load_preferences(tmp_path / "none.json")  # must not raise
+    assert prefs.connect_retry.attempts == 4
+    assert prefs.connect_retry.max_delay == 4.0
+
+
+def test_connect_retry_garbage_falls_back(tmp_path, monkeypatch):
+    for k in ("HELIXGEN_CONNECT_RETRY_ATTEMPTS", "HELIXGEN_CONNECT_RETRY_BASE_DELAY",
+              "HELIXGEN_CONNECT_RETRY_MAX_DELAY"):
+        monkeypatch.delenv(k, raising=False)
+    path = tmp_path / "preferences.json"
+    path.write_text(json.dumps(
+        {"connect_retry": {"attempts": "-3", "base_delay": "abc"}}))
+    prefs = load_preferences(path)  # must not raise
+    assert prefs.connect_retry.attempts == 4
+    assert prefs.connect_retry.base_delay == 0.5
 
 
 # ---------------------------------------------------------------------------
