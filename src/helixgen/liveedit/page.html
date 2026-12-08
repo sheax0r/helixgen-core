@@ -2813,7 +2813,14 @@ function setDown(isDown, why) {
   syncHist(); syncPaste();
 }
 function meta(m) {
+  const wasDown = down;
   setDown(!m.connected, "Device disconnected — retrying. Controls are paused.");
+  // The library's setlists are device-sourced: a mount during the connect gap
+  // (a fresh `device live` / `hlive` restart, or a mid-session drop) renders
+  // them empty, and the only other refetch triggers are mutations and crossing
+  // the width breakpoint. Refresh the live mount once on the connect rising edge
+  // — wasDown guards against a refetch storm on every steady `meta` tick.
+  if (wasDown && m.connected) refreshLibrary();
   document.body.classList.toggle("dirty", !!m.dirty);
   $("preset").textContent = (m.preset && m.preset.name) || "Edit buffer";
   const sn = $("snap");
