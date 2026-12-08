@@ -143,6 +143,42 @@ def test_facets_collected(tmp_path):
     assert "lead" in facets["tags"]
 
 
+def test_setlists_normalized_with_cid_and_members(tmp_path):
+    """public_state's setlists carry {cid, name, members} — not the raw wire
+    row (cid_/boun/stra/ccid/cctp with no members) the device returns, which
+    made the live editor count every setlist as "0 tones"."""
+    (tmp_path / "tones").mkdir(parents=True)
+    (tmp_path / "tones" / "a.hsp").write_text("{}")
+    m = _meta((None, None, "Crunch"),
+              {"generic": _variant("tones/a.hsp", "Crunch")})
+    # raw wire setlist rows, as list_setlists() returns them
+    client = _FakeClient(
+        pool=[],
+        setlists=[{"boun": 128, "ccid": -5, "cctp": 1001, "cid_": 1649,
+                   "name": "Mike", "posi": 1, "pric": 0, "stra": 10,
+                   "type": 1003}],
+        containers={1649: [
+            {"cid_": 2037, "rcid": 900, "name": "Crunch", "cctp": 1003,
+             "posi": 0},
+            {"cid_": 2038, "rcid": 901, "name": "Clean", "cctp": 1003,
+             "posi": 1},
+            # a non-reference row in the container is not a member
+            {"cid_": 2039, "name": "stray", "cctp": 1001, "posi": 2},
+        ]},
+    )
+    st = _session([m], client=client, library_root=tmp_path)
+    sls = st.public_state()["setlists"]
+    assert len(sls) == 1
+    sl = sls[0]
+    assert sl["cid"] == 1649
+    assert sl["name"] == "Mike"
+    assert len(sl["members"]) == 2  # two REFERENCE rows, stray dropped
+    assert sl["members"][0]["rcid"] == 900
+    # no raw wire tags leaked
+    for leaked in ("cid_", "boun", "stra", "ccid", "cctp", "pric"):
+        assert leaked not in sl
+
+
 def test_device_error_leaves_computer_side_live(tmp_path):
     (tmp_path / "tones").mkdir(parents=True)
     (tmp_path / "tones" / "a.hsp").write_text("{}")
