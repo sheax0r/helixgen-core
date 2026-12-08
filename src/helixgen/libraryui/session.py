@@ -59,6 +59,34 @@ def _normalize_device_irs(h) -> List[dict]:
             for m in h.list_irs(strict=True)]
 
 
+def _normalize_setlists(h) -> List[dict]:
+    """The device's setlists in the shape the live-editor page reads:
+    ``{cid, name, posi, members}`` — ``cid`` from the wire ``cid_``, and an
+    inline ``members`` list (the setlist's REFERENCE rows, each pointing at a
+    pool preset via ``rcid``). The raw ``list_setlists`` rows leak wire tags
+    (``cid_``/``boun``/``stra``/``ccid``/``cctp``) and carry no ``members``, so
+    the page counted ``(s.members||[]).length`` as 0 and keyed its live-update
+    map on ``s.cid`` (undefined) — the SSE ``setlist_members`` delta (keyed by
+    the integer cid) could then never correct it."""
+    from helixgen.device.client import Cctp
+    out: List[dict] = []
+    for sl in h.list_setlists():
+        cid = sl.get("cid_")
+        if cid is None:
+            continue
+        members: List[dict] = []
+        try:
+            for m in h.list_container(cid):
+                if m.get("cctp") == Cctp.REFERENCE:
+                    members.append({"cid": m.get("cid_"), "rcid": m.get("rcid"),
+                                    "name": m.get("name"), "posi": m.get("posi")})
+        except Exception:  # noqa: BLE001 — a membership hiccup ≠ no setlist
+            pass
+        out.append({"cid": cid, "name": sl.get("name"),
+                    "posi": sl.get("posi"), "members": members})
+    return out
+
+
 def _default_push_ir(h, wav_path) -> dict:
     from helixgen.device import sftp as _sftp
     return _sftp.push_ir(h.ip, str(wav_path))
@@ -428,7 +456,7 @@ class LibrarySession:
                 client = self._client_factory()
                 with client as h:
                     pool_rows = list(h.list_presets())
-                    setlists = list(h.list_setlists())
+                    setlists = _normalize_setlists(h)
                     try:
                         device_irs = _normalize_device_irs(h)
                     except Exception:  # noqa: BLE001 — an IR hiccup ≠ no device
