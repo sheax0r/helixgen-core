@@ -193,6 +193,15 @@ def _snapshot_root() -> Path:
     return Path(env).expanduser() if env else helixgen_home() / "backup"
 
 
+def _settings_snapshots_root() -> Path:
+    """Where settings snapshots live: $HELIXGEN_SETTINGS_SNAPSHOTS, else
+    <home>/settings-snapshots."""
+    from helixgen.home import helixgen_home
+    env = os.environ.get("HELIXGEN_SETTINGS_SNAPSHOTS")
+    return (Path(env).expanduser() if env
+            else helixgen_home() / "settings-snapshots")
+
+
 def _snapshot_at_ref(root: Path, git_ref: str):
     """Materialise the snapshot tree as of ``git_ref`` into a temp dir.
 
@@ -1532,6 +1541,204 @@ def device_settings_set(key, value, ip, port):
     if not ok:
         raise click.ClickException(f"device did not confirm the write to {key}")
     click.echo(f"{key} = {S.render_value(d, readback.value)}  ({d.name})")
+
+
+@device_settings.command(name="save")
+@click.argument("name")
+@click.option("--keys", "keys", multiple=True,
+              help="Capture these keys instead of the output-level default.")
+@click.option("--all", "all_keys_flag", is_flag=True, default=False,
+              help="Capture every readable Global-Settings key.")
+@click.option("--dir", "dir_", default=None,
+              help="Snapshot dir (default $HELIXGEN_SETTINGS_SNAPSHOTS, "
+                   "else <home>/settings-snapshots).")
+@click.option("--json", "as_json", is_flag=True, default=False,
+              help="Emit as JSON.")
+@_device_option
+@_reads("globals")
+def device_settings_save(name, keys, all_keys_flag, dir_, as_json, ip, port):
+    """Save Global-Settings to a named local file (a settings snapshot).
+
+    The default capture is the output level keys
+    (global.out.level.{qtr,xlr,spdif}); `--keys` picks an explicit set and
+    `--all` grabs every readable key. A key the device can't read is skipped
+    with a warning, never aborting the save. Reapply with `settings restore`.
+    """
+    from helixgen.device import settings as S
+    HelixClient, HelixError = _client()
+
+    if keys and all_keys_flag:
+        raise click.ClickException("--keys and --all are mutually exclusive")
+    sel = (S.all_keys() if all_keys_flag
+           else list(keys) if keys else list(S.OUTPUT_LEVEL_KEYS))
+
+    captured: dict = {}
+    skipped: list = []
+    try:
+        with HelixClient(ip, port) as h:
+            info = h.product_info() or {}
+            for k in sel:
+                try:
+                    d = h.get_property_def(k)
+                    v = h.get_property(k)
+                    captured[k] = {"value": v.value,
+                                   "display": S.render_value(d, v.value)}
+                except (HelixError, ValueError) as e:
+                    skipped.append((k, str(e)))
+                if h.sock is None:
+                    break
+    except HelixError as e:
+        raise click.ClickException(str(e)) from e
+    except OSError as e:
+        raise click.ClickException(str(e)) from e
+
+    for k, err in skipped:
+        click.echo(f"skipped {k}: {err}", err=True)
+    if not captured:
+        raise click.ClickException("no settings captured; nothing written")
+
+    root = Path(dir_).expanduser() if dir_ else _settings_snapshots_root()
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / f"{name}.json"
+    payload = {
+        "serial": info.get("serial"),
+        "firmware": info.get("firmware"),
+        "captured": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "keys": captured,
+    }
+    path.write_text(json.dumps(payload, indent=2) + "\n")
+
+    if as_json:
+        click.echo(json.dumps({"path": str(path), "saved": sorted(captured),
+                               "skipped": [k for k, _ in skipped]}, indent=2))
+    else:
+        click.echo(f"saved {len(captured)} setting(s) to {path}")
+
+
+@device_settings.command(name="restore")
+@click.argument("name")
+@click.option("--only", "only", multiple=True,
+              help="Restore just these keys (a subset of the snapshot).")
+@click.option("--dir", "dir_", default=None,
+              help="Snapshot dir (default $HELIXGEN_SETTINGS_SNAPSHOTS, "
+                   "else <home>/settings-snapshots).")
+@click.option("--dry-run", "dry_run", is_flag=True, default=False,
+              help="Preview the diff and write nothing (takes no device lock).")
+@click.option("--json", "as_json", is_flag=True, default=False,
+              help="Emit as JSON.")
+@_device_option
+@_locked("globals", verb="settings restore",
+         when=lambda kw: () if kw.get("dry_run") else ("globals",),
+         note="With --dry-run this reads the device to preview the diff and "
+              "takes no lock.")
+def device_settings_restore(name, only, dir_, dry_run, as_json, ip, port):
+    """Reapply a saved settings snapshot to the device.
+
+    Reads each saved key's live value, and (unless --dry-run) writes back only
+    the keys whose live value differs. --only restores a subset. A saved key
+    the current firmware doesn't define is skipped with a warning; a write the
+    device rejects is a per-key error that doesn't abort the rest.
+    """
+    from helixgen.device import settings as S
+    from helixgen.device.client import PropertyUnavailable
+    HelixClient, HelixError = _client()
+
+    root = Path(dir_).expanduser() if dir_ else _settings_snapshots_root()
+    path = root / f"{name}.json"
+    if not path.is_file():
+        raise click.ClickException(f"no such settings snapshot {name!r} in {root}")
+    saved = (json.loads(path.read_text()) or {}).get("keys") or {}
+
+    if only:
+        unknown = [k for k in only if k not in saved]
+        if unknown:
+            raise click.ClickException(
+                f"snapshot {name!r} has no key(s): {', '.join(unknown)}")
+        targets = list(only)
+    else:
+        targets = list(saved)
+
+    changed: list = []       # (key, from_display, to_display)
+    unchanged = 0
+    skipped: list = []       # (key, reason)
+    errors: list = []        # (key, reason)
+    aborted = None           # key we stopped at when the connection dropped
+    try:
+        with HelixClient(ip, port) as h:
+            for k in targets:
+                want = saved[k]["value"]
+                try:
+                    d = h.get_property_def(k)
+                    v = h.get_property(k)
+                except (PropertyUnavailable, ValueError) as e:
+                    # firmware doesn't define this key (or a bad value): skip it,
+                    # never fatal — the rest of the restore still applies.
+                    skipped.append((k, str(e)))
+                    continue
+                except HelixError as e:
+                    # a transport failure (connection dropped, reconnect
+                    # exhausted) — a half-done restore must stop and be loud.
+                    aborted = (k, str(e))
+                    break
+                if v.value == want:
+                    unchanged += 1
+                else:
+                    to_disp = saved[k].get("display", str(want))
+                    changed.append((k, S.render_value(d, v.value), to_disp))
+                    if not dry_run:
+                        try:
+                            ok = h.set_property(k, d.type, want)
+                        except ValueError as e:
+                            errors.append((k, str(e)))
+                        except HelixError as e:
+                            errors.append((k, str(e)))
+                            aborted = (k, str(e))
+                            break
+                        else:
+                            if not ok:
+                                errors.append((k, "device did not confirm the write"))
+    except HelixError as e:
+        raise click.ClickException(str(e)) from e
+    except OSError as e:
+        raise click.ClickException(str(e)) from e
+
+    for k, reason in skipped:
+        click.echo(f"skipped {k}: {reason}", err=True)
+
+    if as_json:
+        click.echo(json.dumps({
+            "dry_run": dry_run,
+            "changed": [{"key": k, "from": f, "to": t} for k, f, t in changed],
+            "unchanged": unchanged,
+            "skipped": [k for k, _ in skipped],
+            "errors": [{"key": k, "reason": r} for k, r in errors],
+            "aborted_at": aborted[0] if aborted else None,
+        }, indent=2))
+    else:
+        verb = "would change" if dry_run else "changed"
+        if changed:
+            click.echo(f"{verb} {len(changed)} setting(s):")
+            for k, frm, to in changed:
+                click.echo(f"  {k}: {frm} -> {to}")
+        else:
+            click.echo("already matches; nothing to write")
+        tail = f"{unchanged} unchanged"
+        if skipped:
+            tail += f", {len(skipped)} skipped"
+        if errors:
+            tail += f", {len(errors)} error(s)"
+        click.echo(tail)
+        if aborted:
+            click.echo(f"connection lost — restore incomplete, stopped at "
+                       f"{aborted[0]}; re-run to finish")
+
+    if errors or aborted:
+        parts = []
+        if errors:
+            parts.append("failed to write: " + ", ".join(k for k, _ in errors))
+        if aborted:
+            parts.append(f"restore incomplete (connection lost at {aborted[0]})")
+        raise click.ClickException("; ".join(parts))
 
 
 @device.group(name="globaleq")
