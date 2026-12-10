@@ -3300,8 +3300,7 @@ function renderLib(st, body) {
 }
 async function openDrawer() {
   libOpen = true; $("drawer").hidden = false;
-  try { const r = await fetch("/library/state"); renderLib(await r.json()); }
-  catch (e) { toast("could not read the library"); }
+  await populate($("drawerbody"));
 }
 function closeDrawer() { libOpen = false; libQuery = ""; $("drawer").hidden = true; }  // fresh filter on next open
 $("libtoggle").onclick = () => (libOpen ? closeDrawer() : openDrawer());
@@ -3310,10 +3309,45 @@ $("libtoggle").onclick = () => (libOpen ? closeDrawer() : openDrawer());
  * renderLib, two mount points — never both at once (it owns single globals). */
 const wideMQ = (typeof matchMedia === "function") ? matchMedia("(min-width: 1080px)")
   : { matches: false, addEventListener() {} };
-async function mountLeftLibrary() {
-  try { const r = await fetch("/library/state"); renderLib(await r.json(), $("leftbody")); }
-  catch (e) { /* leave the pane empty; a later delta or re-sync fills it */ }
+let libSeq = 0;   // only the NEWEST library mount renders (coalesce racing mounts)
+// A library payload worth settling on — i.e. NOT a transient blank. A failed
+// fetch is transient; offline (connected:false) is a real terminal state, so
+// render it once without retrying; connected but wholly empty means the device's
+// content read raced the link coming up (a real device has presets/IRs/setlists)
+// — transient, retry rather than paint a permanently blank pane (hgc-bw7).
+function libReady(st) {
+  if (!st) return false;
+  if (!st.connected) return true;
+  return !!((st.tones || []).length || (st.setlists || []).length || (st.irs || []).length);
 }
+function libSleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+// Populate a library mount (the wide left pane or the narrow drawer). The mount
+// races the device-connect refresh in meta(); a sequence token means only the
+// newest render wins, so a transient empty-while-connected read can never clobber
+// a good one. Transient reads are retried with backoff and never painted mid-loop
+// (the pane keeps whatever good content it has); the final read is painted on
+// give-up so a genuine empty-after-mutation still shows. (#C1: one mount at a time.)
+// ponytail: all-empty-while-connected is assumed transient — a real empty-after-
+// mutation state is therefore delayed one backoff cycle before it paints (safe
+// because a connected Stadium always carries factory setlists, never all-empty).
+async function populate(body) {
+  const seq = ++libSeq;
+  const backoff = [400, 800, 1600];
+  for (let attempt = 0; ; attempt++) {
+    let st = null;
+    try { const r = await fetch("/library/state"); st = await r.json(); } catch (e) { /* st stays null */ }
+    if (seq !== libSeq) return;                      // a newer mount superseded us: do not render
+    if (libReady(st)) { renderLib(st, body); return; }
+    if (attempt >= backoff.length) {
+      if (st) renderLib(st, body);                   // a real (if empty) read: show it
+      else toast("could not read the library");      // every retry threw: surface the hard failure
+      return;
+    }
+    await libSleep(backoff[attempt]);
+    if (seq !== libSeq) return;
+  }
+}
+async function mountLeftLibrary() { await populate($("leftbody")); }
 // Re-render the library into whichever mount is LIVE — a mutation's refresh must
 // never pop the other mount open (keeps the one-mount-at-a-time invariant; #C1).
 function refreshLibrary() { if (wideMQ.matches) mountLeftLibrary(); else if (libOpen) openDrawer(); }
