@@ -1175,6 +1175,67 @@ const drag = (k, id, ...ys) => { k.svg.fire("pointerdown", { button: 0, clientY:
     ok("S48b a mid-session drop->reconnect refetches too", !!f3, "no refetch on reconnect");
   }
 
+  { // S48c: the device is REACHABLE but its content read races the link coming
+    //        up — /library/state returns connected:true with nothing. A single
+    //        no-retry mount settles on a permanently blank pane (only a reload
+    //        fixes it). The mount must SELF-HEAL: treat all-empty-while-connected
+    //        as transient and retry with backoff until a real read arrives (hgc-bw7).
+    const x = boot();
+    x.setWide(true);
+    const slCount = () => x.ids.leftbody.find((e) => e.tagName === "button" && e.textContent === "Delete").length;
+    const f1 = x.posts.find((p) => p.url === "/library/state");
+    ok("S48c the wide mount fetches the library", !!f1, "no initial /library/state fetch");
+    f1.reply(200, { connected: true, tones: [], setlists: [], irs: [] });   // reachable, transiently empty
+    await x.tick();
+    ok("S48c a transient empty-while-connected read schedules a retry", x.timeouts.size === 1,
+      "retries scheduled=" + x.timeouts.size);
+    [...x.timeouts.values()][0].fn();                     // fire the backoff timer
+    await x.tick();
+    const f2 = x.posts.filter((p) => p.url === "/library/state")[1];
+    ok("S48c the retry refetches the library", !!f2, "no retry fetch");
+    f2.reply(200, { connected: true, tones: [], setlists: [{ cid: 1, name: "Live", members: [{}] }], irs: [] });
+    await x.tick();
+    ok("S48c the pane self-heals to the real library", slCount() === 1, "setlist rows=" + slCount());
+  }
+
+  { // S48d: the mount and the device-connect refresh race (two concurrent
+    //        fetches). Only the NEWEST render may win — a superseded mount whose
+    //        transient-empty read lands LAST must not clobber the good render the
+    //        newer mount already painted (the permanent-blank regression; hgc-bw7).
+    const x = boot();
+    x.setWide(true);                                     // mount #1 (seq 1) fetch in flight
+    const f1 = x.posts.find((p) => p.url === "/library/state");
+    x.sse({ t: "meta", connected: true, dirty: false, preset: { cid: 7, name: "T" }, snapshot: 0, snapshot_name: "S1" });
+    const f2 = x.posts.filter((p) => p.url === "/library/state")[1];
+    ok("S48d the connect rising edge starts a second mount", !!f2, "no second fetch");
+    const slCount = () => x.ids.leftbody.find((e) => e.tagName === "button" && e.textContent === "Delete").length;
+    f2.reply(200, { connected: true, tones: [], setlists: [{ cid: 1, name: "Live", members: [{}] }], irs: [] });
+    await x.tick();
+    ok("S48d the newest mount renders the good library", slCount() === 1, "setlist rows=" + slCount());
+    f1.reply(200, { connected: true, tones: [], setlists: [], irs: [] });   // superseded mount resolves empty, late
+    await x.tick();
+    ok("S48d the stale empty read does not clobber the good render", slCount() === 1, "setlist rows=" + slCount());
+  }
+
+  { // S48e: when EVERY retry of /library/state throws (the local editor server
+    //        is down, not just the device), the mount must surface a toast rather
+    //        than open a silent blank pane — the narrow drawer's old error signal,
+    //        now shared by both mounts and gated behind the retry (hgc-bw7).
+    const x = boot();
+    const hadToast = () => x.toasts.find((e) => e._cls && e._cls.has("toast") && e.textContent === "could not read the library").length;
+    x.ids.libtoggle.onclick();                           // narrow: opens the drawer -> populate($drawerbody)
+    for (let i = 0; i < 4; i++) {                         // 1 initial + 3 backoff retries, all throwing
+      const f = x.posts.filter((p) => p.url === "/library/state")[i];
+      ok("S48e fetch " + i + " issued", !!f, "missing fetch " + i);
+      f.reject(new Error("down"));
+      await x.tick();
+      if (i < 3) { [...x.timeouts.values()].pop().fn(); await x.tick(); }   // fire the newest (backoff) timer
+    }
+    ok("S48e a hard fetch failure surfaces a toast, not a silent blank pane", hadToast() === 1, "toasts=" + hadToast());
+    ok("S48e it stops after 4 fetches (no runaway)", x.posts.filter((p) => p.url === "/library/state").length === 4,
+      "fetches=" + x.posts.filter((p) => p.url === "/library/state").length);
+  }
+
   { // S49: the persistent model pane (wide / 4-pane) ADDS a model to the selected
     //       block's path, and SWAPS when the picked model is the selected block's
     //       own category — reusing the existing /add-block + /swap endpoints.

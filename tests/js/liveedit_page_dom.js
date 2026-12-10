@@ -95,6 +95,12 @@ function boot() {
   const intervals = new Map(); let ivId = 0;
   const setInterval_ = (fn) => { const id = ++ivId; intervals.set(id, fn); return id; };
   const clearInterval_ = (id) => { intervals.delete(id); };
+  // Fake one-shot timers (the library mount's self-heal retry uses backoff via
+  // setTimeout): record the callback so a scenario can fire it deterministically,
+  // exactly like the interval timers above; no real timer advances.
+  const timeouts = new Map(); let toId = 0;
+  const setTimeout_ = (fn) => { const id = ++toId; timeouts.set(id, { fn }); return id; };
+  const clearTimeout_ = (id) => { timeouts.delete(id); };
   // Fake matchMedia (the persistent left preset pane mounts above a width
   // breakpoint): a scenario flips the width with setWide() and the page's
   // "change" listeners fire, exactly as a real viewport resize would.
@@ -104,14 +110,14 @@ function boot() {
     addListener: (f) => mqls.push(f), removeListener: () => {} });
   const setWide = (w) => { mediaWide = !!w; mqls.slice().forEach((f) => f({ matches: mediaWide })); };
   const src = fs.readFileSync(PAGE, "utf8").split("<script>")[1].split("</script>")[0];
-  const api = new Function("document", "addEventListener", "fetch", "EventSource", "setTimeout", "setInterval", "clearInterval", "matchMedia", "console",
+  const api = new Function("document", "addEventListener", "fetch", "EventSource", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "matchMedia", "console",
     src + "\n;return {P,B,pending,onMsg,undo,redo,get undoS(){return undoS},get redoS(){return redoS},get dragging(){return dragging},get down(){return down},drained,get inflight(){return inflight},get knobview(){return KNOBVIEW},set knobview(v){KNOBVIEW=v;renderFocus()}};")(
-    document, (t, f) => (win[t] = f), fetch, EventSource, () => {}, setInterval_, clearInterval_, matchMedia, console);
+    document, (t, f) => (win[t] = f), fetch, EventSource, setTimeout_, clearTimeout_, setInterval_, clearInterval_, matchMedia, console);
   const tick = () => new Promise((r) => setImmediate(r));
   const sse = (m) => es.onmessage({ data: JSON.stringify(m) });
   const knobOf = (key) => { const root = ids.rig.find((e) => e.dataset && e.dataset.k === key)[0]; return { root, svg: root.children[0], val: root.children[1] }; };
   const tileOf = (key) => ids.rig.find((e) => e._cls.has("tile") && e.dataset && e.dataset.b === key)[0] || null;
-  return { api, ids, win, posts, sse, tick, knobOf, tileOf, toasts, document, body: El.body, intervals, setWide };
+  return { api, ids, win, posts, sse, tick, knobOf, tileOf, toasts, document, body: El.body, intervals, timeouts, setWide };
 }
 const P_ = (o) => Object.assign({ pid: 1, name: "Drive", label: "Drive", type: "f", ctl: "knob", value: 0.5, min: 0, max: 1, default: 0.5,
   unit: "", scale: 10, display_min: null, display_max: null, labels: null, internal: false, snap: false }, o);
