@@ -1147,6 +1147,34 @@ const drag = (k, id, ...ys) => { k.svg.fire("pointerdown", { button: 0, clientY:
       leftTones === 1 && drawerTones === 0, "left=" + leftTones + " drawer=" + drawerTones);
   }
 
+  { // S48b: the WIDE left pane mounts once; if the page loads during the
+    //        device-connect gap (right after `hlive` restart) /library/state
+    //        returns empty setlists and nothing else refetches the mount. The
+    //        device connected false->true edge must refresh it — on the rising
+    //        edge only, never on a steady tick (hgc-6cz).
+    const x = boot();
+    x.setWide(true);                                      // wide BEFORE any device data (the connect gap)
+    const f1 = x.posts.find((p) => p.url === "/library/state");
+    ok("S48b the wide mount fetches the library", !!f1, "no initial /library/state fetch");
+    f1.reply(200, { connected: false, tones: [], setlists: [], irs: [] });   // empty setlists during the gap
+    await x.tick();
+    const slCount = () => x.ids.leftbody.find((e) => e.tagName === "button" && e.textContent === "Delete").length;
+    ok("S48b setlists render empty during the connect gap", slCount() === 0, "setlist rows=" + slCount());
+    x.sse({ t: "meta", connected: true, dirty: false, preset: { cid: 7, name: "T" }, snapshot: 0, snapshot_name: "S1" });
+    const f2 = x.posts.filter((p) => p.url === "/library/state")[1];
+    ok("S48b the connect rising edge refetches the library", !!f2, "no refetch on connect");
+    f2.reply(200, { connected: true, tones: [], setlists: [{ cid: 1, name: "Live", members: [{}] }], irs: [] });
+    await x.tick();
+    ok("S48b setlists populate once the device connects", slCount() === 1, "setlist rows=" + slCount());
+    x.sse({ t: "meta", connected: true, dirty: true, preset: { cid: 7, name: "T" }, snapshot: 0, snapshot_name: "S1" });
+    ok("S48b a steady connected tick does not refetch", x.posts.filter((p) => p.url === "/library/state").length === 2,
+      "unexpected refetch, total=" + x.posts.filter((p) => p.url === "/library/state").length);
+    x.sse({ t: "meta", connected: false, dirty: false, preset: { cid: 7, name: "T" }, snapshot: 0, snapshot_name: "S1" });
+    x.sse({ t: "meta", connected: true, dirty: false, preset: { cid: 7, name: "T" }, snapshot: 0, snapshot_name: "S1" });
+    const f3 = x.posts.filter((p) => p.url === "/library/state")[2];
+    ok("S48b a mid-session drop->reconnect refetches too", !!f3, "no refetch on reconnect");
+  }
+
   { // S49: the persistent model pane (wide / 4-pane) ADDS a model to the selected
     //       block's path, and SWAPS when the picked model is the selected block's
     //       own category — reusing the existing /add-block + /swap endpoints.
