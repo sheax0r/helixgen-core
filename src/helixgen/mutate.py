@@ -356,7 +356,7 @@ def _set_input_flow_param(body: dict[str, Any], path_dict: dict[str, Any],
     if param == "link" and mode != "both":
         raise MutateError('"link" (StereoLink) applies only to the stereo '
                           '"both" input.')
-    if param == "pad" and mode not in ("inst1", "inst2", "both"):
+    if param == "pad" and not flowparams.jacks_for_mode(mode or ""):
         raise MutateError('"pad" requires an instrument input source '
                           '(inst1/inst2/both).')
     if param == "lowcut" and mode != "mic":
@@ -1657,7 +1657,7 @@ def set_trails(
 def set_input(body: dict[str, Any], path: int, jack: str) -> None:
     """Rewrite one path's input-endpoint (`b00`) jack routing, in place.
 
-    `jack` is a logical mode ("inst1"/"inst2"/"both"/"none"), resolved to a
+    `jack` is a logical mode ("inst1"/"inst2"/"both"/"none"/"mic"), resolved to a
     Stadium input model via `controllers.resolve_input_model` (keyed by the
     chassis's `meta.device_id`, defaulting to Stadium XL). Ports
     `generate._rewrite_input_endpoint`, which also reshapes `b00`'s params

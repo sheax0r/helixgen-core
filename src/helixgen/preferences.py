@@ -15,11 +15,11 @@ import json
 import math
 import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from helixgen import home
+from helixgen import flowparams, home
 
 SCHEMA_VERSION = 1
 
@@ -539,27 +539,16 @@ class MicInput:
     level: float | None = None      # the mic path's output block gain, dB
 
     def to_dict(self) -> dict:
-        d: dict[str, Any] = {"enabled": self.enabled, "path": self.path}
-        for f in ("lowcut", "trim", "gate", "threshold", "decay", "level"):
-            v = getattr(self, f)
-            if v is not None:
-                d[f] = v
-        return d
+        return {k: v for k, v in asdict(self).items() if v is not None}
 
     def input_field(self) -> dict:
         """The recipe ``input`` object this preference stands for."""
         inp: dict[str, Any] = {"source": "mic"}
-        if self.lowcut is not None:
-            inp["lowcut"] = self.lowcut
-        if self.trim is not None:
-            inp["trim"] = self.trim
-        gate: dict[str, Any] = {}
-        if self.gate is not None:
-            gate["enabled"] = self.gate
-        if self.threshold is not None:
-            gate["threshold"] = self.threshold
-        if self.decay is not None:
-            gate["decay"] = self.decay
+        inp.update({k: v for k, v in (("lowcut", self.lowcut), ("trim", self.trim))
+                    if v is not None})
+        gate = {k: v for k, v in (("enabled", self.gate),
+                                  ("threshold", self.threshold),
+                                  ("decay", self.decay)) if v is not None}
         if gate:
             inp["gate"] = gate
         return inp
@@ -621,15 +610,9 @@ def parse_usb_taps(raw: Any) -> dict[str, str]:
     return dict(raw)
 
 
-_MIC_NUMERIC_FIELDS = {
-    # field -> (min, max); ranges mirror flowparams' input specs so a bad
-    # preference is caught at load, not three layers down in generate.
-    "lowcut": (19.9, 400.0),
-    "trim": (-24.0, 6.0),
-    "threshold": (-96.0, 0.0),
-    "decay": (0.01, 1.0),
-    "level": (-120.0, 20.0),
-}
+# Validated by flowparams' own recipe validators, so a preference accepts
+# exactly what a recipe would — caught at load, not three layers down.
+_MIC_INPUT_FIELDS = ("lowcut", "trim", "gate", "threshold", "decay")
 
 
 def _parse_mic_input(raw: Any) -> MicInput:
@@ -637,15 +620,13 @@ def _parse_mic_input(raw: Any) -> MicInput:
     if raw is None:
         return MicInput()
     if not isinstance(raw, dict):
-        raise _normalize_block_error("mic_input", raw, "an object")
+        raise PreferencesError(f"mic_input must be an object, got {raw!r}")
 
-    unknown = sorted(set(raw) - {"enabled", "path", "gate", *_MIC_NUMERIC_FIELDS})
+    valid = {"enabled", "path", "level", *_MIC_INPUT_FIELDS}
+    unknown = sorted(set(raw) - valid)
     if unknown:
         raise PreferencesError(
-            f"mic_input: unknown key(s) {unknown}; valid keys: "
-            f"['enabled', 'path', 'gate', "
-            f"{', '.join(repr(k) for k in sorted(_MIC_NUMERIC_FIELDS))}]."
-        )
+            f"mic_input: unknown key(s) {unknown}; valid keys: {sorted(valid)}.")
 
     enabled = raw.get("enabled", False)
     if not isinstance(enabled, bool):
@@ -659,24 +640,18 @@ def _parse_mic_input(raw: Any) -> MicInput:
             f"mic_input.path must be 0 or 1 — 0-based, one per DSP (got {path!r}).")
     mic.path = path
 
-    gate = raw.get("gate")
-    if gate is not None:
-        if not isinstance(gate, bool):
-            raise PreferencesError(
-                f"mic_input.gate must be a boolean (got {gate!r}).")
-        mic.gate = gate
-
-    for fname, (lo, hi) in _MIC_NUMERIC_FIELDS.items():
+    for fname in (*_MIC_INPUT_FIELDS, "level"):
         v = raw.get(fname)
         if v is None:
             continue
-        if isinstance(v, bool) or not isinstance(v, (int, float)):
-            raise PreferencesError(
-                f"mic_input.{fname} must be a number (got {v!r}).")
-        if not (lo <= float(v) <= hi):
-            raise PreferencesError(
-                f"mic_input.{fname} must be within [{lo}, {hi}] (got {v}).")
-        setattr(mic, fname, float(v))
+        try:
+            if fname == "level":
+                flowparams.validate_output_field(fname, v)
+            else:
+                flowparams.validate_input_field(fname, v)
+        except ValueError as exc:
+            raise PreferencesError(f"mic_input: {exc}") from exc
+        setattr(mic, fname, v if fname == "gate" else float(v))
 
     return mic
 

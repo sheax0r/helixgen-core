@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from helixgen import flowparams
+from helixgen import controllers, flowparams
 
 
 class SpecError(ValueError):
@@ -252,7 +252,7 @@ class Spec:
 
 
 SNAPSHOT_MAX = 8  # Stadium hardware cap
-VALID_INPUT_MODES = ("inst1", "inst2", "both", "none", "mic")
+VALID_INPUT_MODES = tuple(controllers.INPUT_MODELS["stadium_xl"])
 VALID_FS_BEHAVIORS = ("latching", "momentary")
 
 
@@ -1033,7 +1033,7 @@ def _parse_input(raw: Any, *, source: str, path_index: int) -> "str | InputSpec 
             spec.impedance = imp
 
     if raw.get("pad") is not None:
-        if effective not in ("inst1", "inst2", "both"):
+        if not jacks:
             raise _err(source, 'input "pad" requires an instrument source '
                                f'(inst1/inst2/both), not "{effective}".')
         spec.pad = _parse_channel_value("pad", raw["pad"], stereo=stereo,
