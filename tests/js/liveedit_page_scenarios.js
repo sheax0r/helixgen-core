@@ -240,6 +240,68 @@ const drag = (k, id, ...ys) => { k.svg.fire("pointerdown", { button: 0, clientY:
       boxes()[0].hidden === false && boxes()[1].hidden === false && empty.hidden === true,
       JSON.stringify([boxes().map((b) => b.hidden), empty.hidden]));
   }
+  { // S20d: setlist filter — narrow Tones to one device setlist's members
+    const x = boot(); x.sse(State([Blk({}, [P_({ value: 0.5 })])]));
+    x.ids.libtoggle.onclick();
+    const st = x.posts.find((p) => p.url === "/library/state");
+    st.reply(200, { connected: true, irs: [],
+      setlists: [{ cid: 100, name: "Gig", members: [{ cid: 500, rcid: 12, name: "Beta" }] },
+                 { cid: 101, name: "Dupes", members: [{ cid: 501, rcid: 99, name: "Alpha" }] }],
+      tones: [{ slug: "a", name: "Alpha", variants: [{ key: "k", preset_name: "Alpha", device_cid: 11 }] },
+              { slug: "b", name: "Beta", variants: [{ key: "k", preset_name: "Beta", device_cid: 12 }] },
+              { slug: "g", name: "Gamma", variants: [{ key: "k", preset_name: "Gamma" }] }] });
+    await x.tick(); await x.tick();
+    const hid = () => x.ids.drawerbody.find((e) => e._cls && e._cls.has("ltone")).map((b) => b.hidden);
+    const sel = x.ids.drawerbody.find((e) => e.tagName === "select" && e._cls && e._cls.has("lsetfilter"))[0];
+    const empty = x.ids.drawerbody.find((e) => e._cls && e._cls.has("lempty"))[0];
+    ok("S20d the setlist picker renders All + each setlist with its count",
+      sel && sel.children.length === 3 && sel.children[1].textContent === "Gig (1)", sel && JSON.stringify(sel.children.map((c) => c.textContent)));
+    sel.value = "100"; sel.onchange();
+    ok("S20d picking a setlist shows only its member tones (by rcid)",
+      JSON.stringify(hid()) === "[true,false,true]", JSON.stringify(hid()));
+    sel.value = "101"; sel.onchange();
+    ok("S20d a member whose rcid misses still matches by preset name",
+      JSON.stringify(hid()) === "[false,true,true]", JSON.stringify(hid()));
+    sel.value = "100"; sel.onchange();
+    const search = x.ids.drawerbody.find((e) => e.tagName === "input" && e._cls && e._cls.has("lsearch"))[0];
+    search.value = "alpha"; search.oninput();
+    ok("S20d text filter ANDs with the setlist filter + empty state says so",
+      JSON.stringify(hid()) === "[true,true,true]" && empty.hidden === false && empty.textContent.includes("in this setlist"),
+      JSON.stringify([hid(), empty.hidden, empty.textContent]));
+    search.value = ""; search.oninput();
+    x.sse({ kind: "setlist_members", setlist_cid: 100,
+      members: [{ cid_: 500, rcid: 12, name: "Beta" }, { cid_: 502, rcid: 11, name: "Alpha" }] });
+    ok("S20d a live membership delta re-filters + relabels the option",
+      JSON.stringify(hid()) === "[false,false,true]" && sel.children[1].textContent === "Gig (2)",
+      JSON.stringify([hid(), sel.children[1].textContent]));
+    sel.value = ""; sel.onchange();
+    ok("S20d All tones clears the setlist filter", JSON.stringify(hid()) === "[false,false,false]", JSON.stringify(hid()));
+    sel.value = "100"; sel.onchange();
+    x.sse({ kind: "add", row: { cid_: 40, ccid: -2, name: "Fresh" } });
+    x.sse({ kind: "setlist_members", setlist_cid: 100,
+      members: [{ cid_: 500, rcid: 12, name: "Beta" }, { cid_: 503, rcid: 40, name: "Fresh" }] });
+    ok("S20d a live-added raw row shows once it joins the filtered setlist",
+      JSON.stringify(hid()) === "[true,false,true,false]", JSON.stringify(hid()));
+    sel.value = ""; sel.onchange();
+    const show = x.ids.drawerbody.find((e) => e.tagName === "button" && e.textContent === "Show tones")[1];
+    show.onclick();
+    ok("S20d a setlist row's Show tones selects that setlist in the Tones filter",
+      sel.value === "101" && JSON.stringify(hid()) === "[false,true,true,true]", JSON.stringify([sel.value, hid()]));
+  }
+  { // S20e: name fallback never drags in a duplicate-named preset outside the setlist
+    const x = boot(); x.sse(State([Blk({}, [P_({ value: 0.5 })])]));
+    x.ids.libtoggle.onclick();
+    x.posts.find((p) => p.url === "/library/state").reply(200, { connected: true, irs: [],
+      setlists: [{ cid: 100, name: "Gig", members: [{ cid: 500, rcid: 20, name: "Dup" }] }],
+      tones: [{ slug: null, name: "Dup", variants: [{ preset_name: "Dup", device_cid: 20 }] },
+              { slug: null, name: "Dup", variants: [{ preset_name: "Dup", device_cid: 21 }] },
+              { slug: null, name: "Other", variants: [{ preset_name: "Other", device_cid: 30 }] }] });
+    await x.tick(); await x.tick();
+    const sel = x.ids.drawerbody.find((e) => e.tagName === "select")[0];
+    sel.value = "100"; sel.onchange();
+    const hid = x.ids.drawerbody.find((e) => e._cls && e._cls.has("ltone")).map((b) => b.hidden);
+    ok("S20e only the rcid-matched Dup shows", JSON.stringify(hid) === "[false,true,true]", JSON.stringify(hid));
+  }
   { // S20c: IR folders — grouping + (re)assignment (library-first, disk-only)
     const x = boot(); x.sse(State([Blk({}, [P_({ value: 0.5 })])]));
     x.ids.libtoggle.onclick();

@@ -53,7 +53,7 @@ def test_page_has_library_browse_filter():
     # 81v.9: the Tones tab has a client-side filter (no device I/O / re-fetch).
     html = PAGE.read_text()
     for marker in ("function applyLibFilter", '"lsearch"', "libQuery",
-                   "dataset.q", '"lempty"'):
+                   "dataset.q", '"lempty"', '"lsetfilter"', "libSetMembers"):
         assert marker in html, marker
 
 
