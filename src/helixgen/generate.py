@@ -17,7 +17,6 @@ from typing import Any
 
 from helixgen import __version__
 from helixgen import controllers, flowparams
-from helixgen.device import defs as _defs
 from helixgen.chassis import CHASSIS_SHAPE_KEY
 from helixgen.hsp import HSP_MAGIC, translate_to_hsp
 from helixgen.ingest import (
@@ -522,7 +521,8 @@ def _drop_params_absent_from(params: dict[str, Any], target_model: str) -> dict[
     def base(name: str) -> str:
         return re.sub(r"[._][12]$", "", name)
 
-    known = {base(n) for n in _defs.model_params_for(target_model)}
+    from helixgen.device import defs  # local: keeps this module import-light
+    known = {base(n) for n in defs.model_params_for(target_model)}
     if not known:  # unknown model — defs miss; leave params untouched
         return params
     return {k: v for k, v in params.items() if base(k) in known}

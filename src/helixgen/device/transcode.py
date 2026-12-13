@@ -34,7 +34,7 @@ from __future__ import annotations
 import copy
 from typing import Any, Dict, List, Optional, Tuple
 
-from helixgen import flowparams
+from helixgen import controllers, flowparams
 
 from . import content
 from . import defs
@@ -525,13 +525,8 @@ _JOIN_SCAFFOLD = {
 # Live-input endpoint device model id per recipe ``input`` routing keyword.
 # Derived from the vendored defs asset (resolver pattern, #14) rather than
 # hardcoded, so a defs regeneration can never silently drift these ids.
-_INPUT_MODEL = {
-    "inst1": defs.model_id_for("P35_InputInst1"),
-    "inst2": defs.model_id_for("P35_InputInst2"),
-    "both": defs.model_id_for("P35_InputInst1_2"),  # stereo, both jacks
-    "none": defs.model_id_for("P35_InputNone"),
-    "mic": defs.model_id_for("P35_InputMic"),  # XLR mic jack
-}
+_INPUT_MODEL = {mode: defs.model_id_for(name)
+                for mode, name in controllers.INPUT_MODELS["stadium_xl"].items()}
 # Fail LOUDLY at import if a defs regeneration ever drops/renames one of these
 # models — a silent None here would flow a None model id into input synthesis.
 assert all(isinstance(v, int) for v in _INPUT_MODEL.values()), (
