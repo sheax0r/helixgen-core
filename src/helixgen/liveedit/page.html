@@ -514,6 +514,8 @@ body.pane-other #focus{display:none}
   border:1px solid var(--edge2);border-radius:7px;padding:7px 10px;font:inherit;font-size:13px}
 .lsearch:focus{outline:none;border-color:#5f84d6;box-shadow:0 0 0 2px rgba(61,107,255,.25)}
 .lsearch::placeholder{color:var(--faint)}
+.lsetfilter{width:100%;box-sizing:border-box;margin:0 0 10px;background:#0f1218;color:var(--ink);
+  border:1px solid var(--edge2);border-radius:7px;padding:6px 8px;font:inherit;font-size:13px}
 .lempty{color:var(--dim);font-size:13px;padding:6px 0}
 .limportrow{display:flex;gap:8px;align-items:center;margin:0 0 12px;font-size:12px;color:var(--dim)}
 .limport{font:inherit;font-size:12px;color:var(--dim);min-width:0}
@@ -3140,6 +3142,10 @@ function libTone(t) {
     .concat((t.variants || []).reduce((a, v) =>
       a.concat([v.guitar, v.venue, v.treatment, v.preset_name]), []))
     .filter(Boolean).join(" ").toLowerCase();
+  // setlist filter keys: the pool cids + preset names this tone has on device
+  // (a live-added raw wire row has no variants: key it by its own cid_/name)
+  box._pcids = new Set((t.variants || []).map((v) => v.device_cid).concat([t.cid_]).filter((c) => c != null));
+  box._pnames = new Set((t.variants || []).map((v) => v.preset_name).concat(t.variants ? [] : [t.name]).filter(Boolean));
   box.append(el("div", "nm", t.name || t.slug));
   (t.variants || []).forEach((v) => {
     const row = el("div", "lvar"), badge = el("span", "lbadge");
@@ -3222,20 +3228,41 @@ function libIr(i) {
   return wrap;
 }
 let LIB = null, activeTab = "Tones", libQuery = "", libEmptyNode = null, libListNode = null;
+let libSetlist = "", libSetSel = null;   // setlist filter: the chosen setlist cid ("" = all tones)
+// The chosen setlist's members as {rcids, names}, or null when unfiltered. A
+// member is a REFERENCE row whose rcid is the pool cid; the name is a fallback
+// for a tone whose duplicate-named pool copy isn't the variant's device_cid.
+// The name fallback applies only to members whose rcid no rendered tone holds,
+// so a duplicate-named pool preset outside the setlist never matches by name.
+function libSetMembers(boxes) {
+  if (!libSetlist || !LIB) return null;
+  const sl = (LIB.setlists || []).find((s) => String(s.cid) === libSetlist);
+  if (!sl) return null;
+  const ms = sl.members || [], held = new Set();
+  boxes.forEach((b) => (b._pcids || []).forEach((c) => held.add(c)));
+  return { rcids: new Set(ms.map((m) => m.rcid)),
+    names: new Set(ms.filter((m) => !held.has(m.rcid)).map((m) => m.name).filter(Boolean)) };
+}
+function libSetLabel(s) { return (s.name || ("cid " + s.cid)) + " (" + (s.members || []).length + ")"; }
 // Client-side browse filter over the already-rendered Tones list (no device
 // I/O, no re-fetch): hide .ltone boxes whose dataset.q haystack misses.
 function applyLibFilter() {
   const list = libListNode; if (!list) return;
   const q = (libQuery || "").trim().toLowerCase();
+  const boxes = Array.from(list.children).filter((b) => b.dataset && b.dataset.q !== undefined);  // tone nodes only
+  const sm = libSetMembers(boxes);
   let shown = 0;
-  Array.from(list.children).forEach((b) => {               // .children is an HTMLCollection (no forEach)
-    if (!b.dataset || b.dataset.q === undefined) return;   // skip non-tone nodes
-    const match = !q || b.dataset.q.indexOf(q) !== -1;
+  boxes.forEach((b) => {
+    const inSet = !sm || [...(b._pcids || [])].some((c) => sm.rcids.has(c))
+      || [...(b._pnames || [])].some((n) => sm.names.has(n));
+    const match = inSet && (!q || b.dataset.q.indexOf(q) !== -1);
     b.hidden = !match; if (match) shown++;
   });
   if (libEmptyNode) {
-    libEmptyNode.hidden = !(q && shown === 0);
-    if (!libEmptyNode.hidden) libEmptyNode.textContent = "No tones match “" + libQuery.trim() + "”";
+    libEmptyNode.hidden = !((q || sm) && shown === 0);
+    if (!libEmptyNode.hidden) libEmptyNode.textContent = q
+      ? "No tones match “" + libQuery.trim() + "”" + (sm ? " in this setlist" : "")
+      : "No library tones in this setlist";
   }
 }
 function renderLib(st, body) {
@@ -3260,6 +3287,16 @@ function renderLib(st, body) {
   search.placeholder = "Filter tones…"; search.value = libQuery;
   search.oninput = () => { libQuery = search.value; applyLibFilter(); };
   panels.Tones.append(search);
+  // setlist filter: narrow the Tones list to one device setlist's members
+  const sets = st.setlists || [];
+  if (!sets.some((s) => String(s.cid) === libSetlist)) libSetlist = "";   // that setlist is gone
+  const sel = el("select", "lsetfilter"); libSetSel = sel;
+  sel.setAttribute("aria-label", "Show tones in setlist");
+  const all = el("option", null, "All tones"); all.value = ""; sel.append(all);
+  sets.forEach((s) => { const o = el("option", null, libSetLabel(s)); o.value = String(s.cid); sel.append(o); });
+  sel.value = libSetlist; sel.hidden = !sets.length;
+  sel.onchange = () => { libSetlist = sel.value; applyLibFilter(); };
+  panels.Tones.append(sel);
   panels.Tones.append(libImportRow());
   const list = el("div", "ltones"); list.id = "ltones"; libListNode = list;
   (st.tones || []).forEach((t) => list.append(libTone(t)));
@@ -3271,6 +3308,9 @@ function renderLib(st, body) {
     const r = el("div", "lrow"), n = el("span", null, (s.members || []).length + " tones");
     r.append(el("b", null, s.name), n);
     if (s.cid != null) LIBSL.set(s.cid, n);
+    const v = el("button", "btn", "Show tones"); v.type = "button";
+    v.onclick = () => { libSetlist = String(s.cid); if (libSetSel) libSetSel.value = libSetlist; showTab("Tones"); applyLibFilter(); };
+    r.append(v);
     const d = el("button", "btn", "Delete"); d.type = "button"; d.onclick = () => libAct("setlist_delete", { name: s.name }, refreshLibrary);
     r.append(d); panels.Setlists.append(r);
   });
@@ -3302,7 +3342,7 @@ async function openDrawer() {
   libOpen = true; $("drawer").hidden = false;
   await populate($("drawerbody"));
 }
-function closeDrawer() { libOpen = false; libQuery = ""; $("drawer").hidden = true; }  // fresh filter on next open
+function closeDrawer() { libOpen = false; libQuery = ""; libSetlist = ""; $("drawer").hidden = true; }  // fresh filter on next open
 $("libtoggle").onclick = () => (libOpen ? closeDrawer() : openDrawer());
 /* S2: above the breakpoint the library is a PERSISTENT left pane (Stadium's
  * preset column); below it, the slide-out drawer stays the fallback. Same
@@ -3381,7 +3421,16 @@ function onDrawerDelta(m) {
   if (m.kind === "badge") { const v = LIBV.get(m.cid); if (v) setBadge(v.badge, m.diff); }
   else if (m.kind === "add") { const l = libListNode; if (l && m.row) { l.append(libTone(m.row)); applyLibFilter(); } }
   else if (m.kind === "remove") (m.cids || []).forEach((c) => { const v = LIBV.get(c); if (v) { v.row.remove(); LIBV.delete(c); } });
-  else if (m.kind === "setlist_members") { const n = LIBSL.get(m.setlist_cid); if (n) n.textContent = (m.members || []).length + " tones"; }
+  else if (m.kind === "setlist_members") {
+    const n = LIBSL.get(m.setlist_cid); if (n) n.textContent = (m.members || []).length + " tones";
+    // keep the setlist filter live: adopt the new membership (wire rows carry rcid + name)
+    const sl = LIB && (LIB.setlists || []).find((s) => s.cid === m.setlist_cid);
+    if (sl) {
+      sl.members = (m.members || []).filter((x) => x && typeof x === "object").map((x) => ({ rcid: x.rcid, name: x.name }));
+      if (libSetSel) { const o = Array.from(libSetSel.children).find((c) => c.value === String(sl.cid)); if (o) o.textContent = libSetLabel(sl); }
+      applyLibFilter();
+    }
+  }
   else if (m.kind === "active") LIBV.forEach((v, c) => v.row.classList.toggle("active", c === m.cid));
 }
 function connect() {
