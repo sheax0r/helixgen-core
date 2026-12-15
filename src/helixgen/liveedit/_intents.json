@@ -83,7 +83,8 @@
    "sustain-y",
    "heavy",
    "high-gain",
-   "thick-lead"
+   "thick-lead",
+   "fuzzy"
   ],
   "meaning": "More gain compression and sustain; smeared overtones.",
   "requires": [
@@ -263,7 +264,8 @@
    "glassy",
    "zingy",
    "cutting-top",
-   "sparkle"
+   "sparkle",
+   "sharp"
   ],
   "meaning": "More top-end sheen and air.",
   "requires": [

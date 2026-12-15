@@ -36,6 +36,8 @@ def test_resolve_alias_matches_label_and_synonyms_by_prefix():
     assert any(i["id"] == "crunchier" for i in intents.resolve_alias("crunch"))
     assert any(i["id"] == "brighter" for i in intents.resolve_alias("bright"))
     assert any(i["id"] == "droney" for i in intents.resolve_alias("droney"))
+    assert any(i["id"] == "brighter" for i in intents.resolve_alias("sharp"))
+    assert any(i["id"] == "saturated" for i in intents.resolve_alias("fuzzy"))
     assert intents.resolve_alias("") == []
     assert intents.resolve_alias("   ") == []
 
