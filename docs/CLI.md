@@ -497,8 +497,9 @@ or ambiguous name exits 1. This resolution order is shared by `library show`,
   stamp cleared (re-verify loudness), and an advisory commit made — a missing
   `.hsp` is reported `missing` and skipped, never fatal. `--only` limits to
   named change id(s) (errors on an unknown id); `--since` to changes that
-  landed after a version. The registry currently folds `fs-bypass-snapshot-assign`
-  (0.84), `headphones-highcut` (0.65) and `factory-info-clear` (0.65);
+  landed after a version. The registry currently folds `branch-under-split` (0.114),
+  `fs-bypass-snapshot-assign` (0.84), `headphones-highcut` (0.65) and
+  `factory-info-clear` (0.65);
   `venue-retrofit` / `info-backfill` remain as standalone aliases. The device
   is **not** touched — re-push authored tones with `device copy` afterward.
 

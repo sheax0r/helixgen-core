@@ -43,6 +43,7 @@ from helixgen.generate import (
 )
 from helixgen.hsp import dumps_hsp
 from helixgen.ir import IR_MODEL_PREFIX
+from helixgen.layout import align_branches, unaligned
 from helixgen.spec import BlockEntry, InputSpec, Spec, parse_spec
 
 
@@ -532,6 +533,17 @@ def apply_recipe(
             behavior=cmd.behavior, toggle=cmd.toggle,
             label=cmd.label, color=cmd.color,
         )
+
+    # Auto-placed branches move under their split (see `layout`);
+    # a path giving any lane-1 block an explicit `pos` is placed as written.
+    auto = [i for i, p in enumerate(spec.paths)
+            if not any(isinstance(e, BlockEntry) and e.lane == 1 and e.pos is not None
+                       for e in p.blocks)]
+    align_branches(body, auto)
+    for i in unaligned(body, auto):
+        print(f"warning: {spec.name!r} path {i}: no room to place the parallel "
+              f"branch between its split and join; it may play or edit wrongly "
+              f"on the device. Use fewer blocks on this path.", file=sys.stderr)
 
     # --- snapshot metadata + active-snapshot pointer -----------------------
     body["preset"]["snapshots"] = _build_snapshot_metadata(spec)

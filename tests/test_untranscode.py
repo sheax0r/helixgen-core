@@ -1170,8 +1170,8 @@ def _semantics(doc: dict) -> dict:
                 gp, blk.get("enbl"), blk.get("type"), blk.get("favo"),
                 blk.get("hasb"), bool(blk.get("tid_")), blk.get("snap"),
                 # split/join partner pointers ARE routing; bflw is a flow
-                # index, bblk an instance id resolved to its grid address.
-                blk.get("bflw"), where.get(blk.get("bblk"), blk.get("bblk")),
+                # index, bblk a grid slot within that flow.
+                blk.get("bflw"), blk.get("bblk"),
                 (hrns.get("id__"), hrns.get("enbl"),
                  tuple(sorted((p.get("pid_"), p.get("valu"))
                               for p in hrns.get("parm") or []))),
@@ -1334,10 +1334,14 @@ def test_split_branch_survives_pull_and_repush():
     flow = _flow0(body)
     assert flow["b03"]["branch"] == "b15"
     assert flow["b11"]["branch"] == "b25"
-    # The .hsp pointer is authoritative: move it and the device bblk follows.
+    # The .hsp pointer is authoritative: move it and the device bblk follows...
+    flow["b11"]["branch"] = "b24"
+    doc = content.decode_any(transcode.hsp_to_sbepgsm(body))
+    assert _split_bblks(doc)[11] == 24
+    # ...but never past the slot beneath the split, as on the device itself.
     flow["b11"]["branch"] = "b26"
     doc = content.decode_any(transcode.hsp_to_sbepgsm(body))
-    assert _split_bblks(doc)[11] == 26
+    assert _split_bblks(doc)[11] == 25
     # ...except the row-1 OUTPUT, which only 14 + pos was measured against.
     flow["b11"]["branch"] = "b27"
     doc = content.decode_any(transcode.hsp_to_sbepgsm(body))
@@ -1356,7 +1360,7 @@ def test_split_bblk_without_branch_keys_uses_the_split_region():
 
 def test_empty_pair_does_not_claim_another_pairs_branch():
     """A pair bracketing nothing (split@1/join@2) before a real branch
-    (split@5 -> b20 -> join@7): the empty split enters row 1 beneath itself,
+    (split@5 -> b19, block at b20 -> join@7): the empty split enters row 1 beneath itself,
     and ``to-hsp`` records that slot rather than the whole lane."""
     recipe = {"name": "empty-first", "paths": [{
         "blocks": [{"block": AMP, "params": {}, "lane": 0, "pos": 4},
@@ -1368,16 +1372,16 @@ def test_empty_pair_does_not_claim_another_pairs_branch():
             {**copy.deepcopy(transcode._JOIN_SCAFFOLD), "_pos": 7, "_lane": 0},
         ],
     }]}
-    assert _split_bblks(transcode.recipe_to_sbepgsm(recipe)) == {1: 15, 5: 20}
+    assert _split_bblks(transcode.recipe_to_sbepgsm(recipe)) == {1: 15, 5: 19}
     body = _assert_roundtrip(recipe)
     flow = _flow0(body)
     assert flow["b01"]["branch"] == "b15"
-    assert flow["b05"]["branch"] == "b20"
+    assert flow["b05"]["branch"] == "b19"
     # A pre-fix pull aimed the empty pair at the whole lane — both splits
-    # name b20. The pair whose region holds it keeps it; the other doesn't.
-    flow["b01"]["branch"] = "b20"
+    # name b20. Each still enters row 1 beneath itself.
+    flow["b01"]["branch"] = flow["b05"]["branch"] = "b20"
     doc = content.decode_any(transcode.hsp_to_sbepgsm(body))
-    assert _split_bblks(doc) == {1: 15, 5: 20}
+    assert _split_bblks(doc) == {1: 15, 5: 19}
 
 
 def test_lane0_branch_does_not_mean_an_empty_branch():

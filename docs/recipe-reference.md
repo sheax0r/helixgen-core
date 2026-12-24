@@ -184,6 +184,12 @@ per-type params; the join is the merge mixer:
                      "B Polarity": false, "Level": 0.0}}}
 ```
 
+- Leave `pos` off the branch blocks: `generate` puts them between the split's
+  and join's columns, as Line 6's own presets do, sliding the join (and what
+  follows) right when the branch is the longer lane. If the row has no room it
+  warns and leaves the branch where the old numbering put it. An explicit `pos` on any
+  lane-1 block turns that off for the path; a branch outside its split/join
+  plays, but the Stadium editor's layout expects it inside.
 - Split types → params (validated; unknown names error and list the valid set):
   - `"y"` — `BalanceA`, `BalanceB` (0..1), `enable`
   - `"ab"` — `RouteTo` (0..1), `enable`
