@@ -261,7 +261,8 @@ block's identity.
 | `cid_` | content id of this block instance |
 | `enbl` | enabled (`0`/`1`) |
 | `favo` | favorite flag |
-| `hasb` | bool |
+| `hasb` | bool — the block carries a branch pointer |
+| `bblk` / `bflw` | split/join branch pointer: grid slot (`14 + column`) and the flow it is in (its own) |
 | `hrns` | **harness** dict (8 keys — routing/DSP wiring, the device analogue of helixgen's `raw.harness`) |
 | `id__` | block instance id |
 | `mdls` | **models list** (usually length 1 — the block's model instance) |
@@ -1148,20 +1149,17 @@ footswitch/controller assignment commands are parameterised on the device.
   strings/names, applying helixgen's ingest model-id translation first). Writing
   the actual bidirectional converter — including the still-open `hrns` /
   controller leaves — remains the main lift for full round-trip.
-  - **Cross-DSP branch wiring (USB-tap / Y split between the two DSP flows) —
-    round-trip PRESERVED 2026-10-28 (bead hgc-tj0).** A tap is recorded on the
-    SOURCE block as `hasb=True` with `bflw` naming the OTHER flow and `bblk` a
-    slot in it (observed on white-limo cid2037: flow0 input → `bflw=1 bblk=11`,
-    flow1 split → `bflw=0 bblk=0`, a mutual tap). The `.hsp` `branch` string is
-    a within-flow projection that cannot express this, so `to-hsp` now carries
-    the device's own pointer verbatim as a per-block `xbranch` key
-    (`{"flow": bflw, "bblk": bblk}`) and the forward transcoder re-emits it
-    byte-for-byte. `device to-hsp` of such a preset is now a FIXED POINT (was
-    NOT one — the input-node tap was dropped and the flow split re-pointed to a
-    dangling within-flow slot). Still open: SYNTHESIZING a cross-DSP tap from
-    scratch (a freshly authored `.hsp` with no `xbranch`) — unmodeled, and the
-    `bblk` convention for a within-flow split in flow 1 (local slot vs global
-    id) is untested on hardware.
+  - **`bblk` is a slot in its own flow — RESOLVED 2026-12-23 (fw 1.5.0).** On
+    all 60 factory presets, 36 of 37 split/join nodes carry
+    `bblk = 14 + column`, `bflw` = their own flow, in flow 1 as in flow 0 and
+    whatever `bmap` says (the 37th points one column left). It is not an
+    instance id and never exceeds 27. helixgen before 0.114.0 wrote
+    `28 * flow + slot`; given that off-grid 53 the device re-links the split to
+    flow 0's INPUT (`flow1 split → bflw=0 bblk=0`, `flow0 input → bflw=1
+    bblk=11`) and saves it. That pair, once documented here as a "mutual
+    cross-DSP tap" and preserved as `xbranch` (hgc-tj0), is damage: no factory
+    preset has it. `to-hsp` now drops it, an old `xbranch` key is ignored, and
+    a re-copy writes the native pointer.
 - **`/SavePresetWithCID` 4th arg `N`.** Meaning unknown (not the block count;
   editor sent `6`, `0` works byte-faithfully). Harmless but uncharacterised.
 - ~~**`/ModelSet` leading args.**~~ **Decoded 2026-07-14**:

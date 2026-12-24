@@ -515,10 +515,12 @@ def test_direct_after_hand_edit_errors_and_names_mismatch(single_ir_body, lib, i
 def test_direct_refuses_blocks_added_inside_the_split(single_ir_body, lib, irs):
     a = venue.apply_venue(single_ir_body, "headphones", lib, irs)
     flow0 = a.body["preset"]["flow"][0]          # a hand edit: a second block on the B lane
-    flow0["b16"] = copy.deepcopy(flow0["b15"])
-    flow0["b16"].update(position=2)
-    flow0["b16"]["slot"][0]["irhash"] = LONER
-    flow0["b05"]["branch"] = "b16"
+    old = flow0["b05"]["branch"]
+    new = f"b{int(old[1:]) + 1}"
+    flow0[new] = copy.deepcopy(flow0[old])
+    flow0[new].update(position=int(new[1:]) - 14)
+    flow0[new]["slot"][0]["irhash"] = LONER
+    flow0["b05"]["branch"] = new
     with pytest.raises(venue.VenueError, match="added inside the room IR split"):
         _to_direct(a, lib, irs)
 

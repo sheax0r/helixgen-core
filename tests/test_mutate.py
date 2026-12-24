@@ -643,7 +643,7 @@ def _wrap(body, library):
 def test_wrap_in_split_matches_a_fresh_generate(library, tapped):
     body = _generate(_plain_recipe(), library, taps=tapped)
     keys = _wrap(body, library)
-    assert keys == {"split": "b03", "block": "b04", "sibling": "b15", "join": "b05"}
+    assert keys == {"split": "b03", "block": "b04", "sibling": "b18", "join": "b05"}
     want = _generate(_headphones_recipe(), library, taps=tapped)
     assert body["preset"]["flow"] == want["preset"]["flow"]
 
@@ -713,8 +713,8 @@ def test_wrap_and_unwrap_refuse_bad_targets(headphones_body, library, op):
 
 def test_unwrap_split_refuses_a_region_with_more_than_one_lane1_block(headphones_body, library):
     flow0 = headphones_body["preset"]["flow"][0]
-    flow0["b16"] = copy.deepcopy(flow0["b15"])
-    flow0["b05"]["branch"] = "b16"              # the join now closes a 2-block B lane
+    flow0["b19"] = copy.deepcopy(flow0["b18"])
+    flow0["b05"]["branch"] = "b19"              # the join now closes a 2-block B lane
     before = copy.deepcopy(headphones_body)
     with pytest.raises(mutate.MutateError, match="exactly one lane-1 block"):
         mutate.unwrap_split(headphones_body, "IR", library)

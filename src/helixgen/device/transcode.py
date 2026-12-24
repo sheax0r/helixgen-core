@@ -488,8 +488,10 @@ _OUTPUT_PATH2A = {
 # Split (``P35_AppDSPSplitY`` model 475) / join (``P35_AppDSPJoin`` model 478)
 # scaffolds captured verbatim from ``preset_152`` flow 0. ``bblk``/``bflw`` are
 # row-1 pointers: a split's ``bblk`` is the row-1 slot its B side enters, a
-# join's the row-1 slot beneath it; ``bflw`` is the flow. ``synthesize_sfg``
-# re-points both (:func:`_split_branch_gps`).
+# join's the row-1 slot beneath it; ``bflw`` is the flow. ``bblk`` is a slot
+# WITHIN that flow (14..27), never a global ``28 * flow + slot`` id: given an
+# out-of-grid 53, the device links the split to flow 0's INPUT instead.
+# ``synthesize_sfg`` re-points both (:func:`_split_branch_gps`).
 _SPLIT_SCAFFOLD = {
     "bblk": 0, "bflw": 0, "cid_": 0, "enbl": 1, "favo": 0, "hasb": True,
     "hrns": {"cid_": 0, "enbl": 1, "id__": 479, "lbid": -1,
@@ -754,35 +756,6 @@ def _make_structural_block(scaffold: dict, inst_id: int) -> dict:
     return blk
 
 
-def _apply_xbranch(block: dict, xb: Optional[dict]) -> dict:
-    """Stamp a verbatim CROSS-DSP branch pointer onto ``block`` (bead hgc-tj0).
-
-    A USB-tap / Y split wires one DSP flow into the other; the device records
-    it on the SOURCE block as ``hasb=True`` with ``bflw`` naming the target
-    flow and ``bblk`` a slot in it. synthesis has no cross-DSP model, so when
-    ``to-hsp`` preserved the device's own pointer as ``xbranch`` we re-emit it
-    byte-for-byte rather than let the within-flow default dangle.
-
-    The ``.hsp`` is hand-editable, so this is a trust boundary: a malformed or
-    out-of-range ``xbranch`` is rejected loudly here (an install that fails
-    beats one that writes a dangling pointer into the device)."""
-    if not xb:
-        return block
-    try:
-        flow, bblk = int(xb["flow"]), int(xb["bblk"])
-    except (KeyError, TypeError, ValueError) as e:
-        raise ValueError(f"malformed xbranch {xb!r}: {e}") from e
-    # Stadium always carries exactly 2 DSP flows; a block grid is 28 slots.
-    if not (0 <= flow < 2) or not (0 <= bblk < _GRID_SLOTS):
-        raise ValueError(
-            f"xbranch out of range: flow={flow} bblk={bblk} "
-            f"(flow 0..1, bblk 0..{_GRID_SLOTS - 1})")
-    block["hasb"] = True
-    block["bblk"] = bblk
-    block["bflw"] = flow
-    return block
-
-
 def _apply_base_bypass(block: dict, spec: Optional[dict]) -> dict:
     """Carry a ``.hsp`` entry's BASE bypass onto an emitted device block.
 
@@ -944,6 +917,11 @@ def _split_branch_gps(structural, lane1_pos) -> Dict[int, int]:
        LISTED between the pair, which says nothing about the grid;
     3. nothing in the region, or a ``branch`` naming the row-1 output: the
        row-1 slot beneath the split, ``14 + split.pos``.
+
+    Never past the slot beneath the split: the device's own splits drop
+    straight down even when the first branch block sits further right, and
+    the Stadium editor lays the branch out from that column. (Further LEFT is
+    kept: pre-0.114 helixgen layouts put the branch there, and it must sound.)
     """
     order = sorted((s for s in structural if s.get("type") in (3, 4)),
                    key=lambda s: int(s["_pos"]))
@@ -977,6 +955,7 @@ def _split_branch_gps(structural, lane1_pos) -> Dict[int, int]:
             out[id(s)] = _ROW1_INPUT + own[0]
         else:
             out[id(s)] = _ROW1_INPUT + spos
+        out[id(s)] = min(out[id(s)], _ROW1_INPUT + spos)
         prev_end = hi
     return out
 
@@ -999,10 +978,9 @@ def _place_split_flow_coords(placements, instance_ids, pi, base, modeled, struct
         blk = {k: v for k, v in scaffold.items() if not k.startswith("_")}
         spos = int(scaffold["_pos"])
         if blk.get("type") == 3:      # split -> where its branch enters row 1
-            blk["bblk"], blk["bflw"] = base + branch_gps[id(scaffold)], pi
+            blk["bblk"], blk["bflw"] = branch_gps[id(scaffold)], pi
         elif blk.get("type") == 4:    # join <- row-1 slot beneath it
-            blk["bblk"], blk["bflw"] = base + _ROW1_INPUT + spos, pi
-        _apply_xbranch(blk, scaffold.get("_xbranch"))  # cross-DSP (bead hgc-tj0)
+            blk["bblk"], blk["bflw"] = _ROW1_INPUT + spos, pi
         scaffold["_eid"] = base + spos   # its cg__ target key (bead hgc-rq3)
         placements.append((spos, blk))
 
@@ -1036,10 +1014,9 @@ def _place_split_flow_nocoords(placements, instance_ids, pi, base, modeled, stru
         slot = split_gp if typ == 3 else join_gp
         blk = {k: v for k, v in scaffold.items() if not k.startswith("_")}
         if typ == 3:
-            blk["bblk"], blk["bflw"] = base + (_ROW1_INPUT + 1), pi
+            blk["bblk"], blk["bflw"] = _ROW1_INPUT + 1, pi
         elif typ == 4:
-            blk["bblk"], blk["bflw"] = base + join_gp, pi
-        _apply_xbranch(blk, scaffold.get("_xbranch"))  # cross-DSP (bead hgc-tj0)
+            blk["bblk"], blk["bflw"] = _ROW1_INPUT + join_gp, pi
         scaffold["_eid"] = base + slot   # its cg__ target key (bead hgc-rq3)
         placements.append((slot, blk))
 
@@ -1079,11 +1056,9 @@ def synthesize_sfg(paths: List[dict]) -> Tuple[dict, int, Dict[Tuple[int, int, i
 
         # (gridpos, block) placements on this flow's 28-slot grid. The input
         # endpoint carries its own base bypass (#23: ``enbl=0`` loads bypassed).
-        input_block = _apply_xbranch(
-            _apply_base_bypass(
-                _make_input_endpoint(mode, 0, in_params),
-                {"enabled": path.get("input_enabled")}),
-            path.get("input_xbranch"))
+        input_block = _apply_base_bypass(
+            _make_input_endpoint(mode, 0, in_params),
+            {"enabled": path.get("input_enabled")})
         # All FOUR endpoints are registered in ``instance_ids`` under their own
         # sentinel (they have no ``(lane, pos)`` of their own), because every
         # one of them can be a snapshot target on real device content: the DSP
@@ -2274,8 +2249,6 @@ def hsp_to_sbepgsm(hsp_body: dict, *, dsp: Optional[int] = None,
                     blk["_lane"] = int(e.get("lane", 0))
                 if e.get("branch"):
                     blk["_branch"] = e["branch"]
-                if e.get("xbranch"):
-                    blk["_xbranch"] = e["xbranch"]
                 for k in ("snap_bypass", "snap_params", "ctl_params"):
                     if e.get(k):
                         blk["_" + k] = e[k]

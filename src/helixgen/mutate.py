@@ -19,6 +19,8 @@ spawning new modules per verb.
 """
 from __future__ import annotations
 
+import copy
+from contextlib import contextmanager
 from typing import Any
 
 from helixgen import controllers, flowparams
@@ -48,6 +50,7 @@ from helixgen.hsp import (
     translate_to_hsp,
 )
 from helixgen.ir import IR_MODEL_PREFIX
+from helixgen.layout import align_branches, branch_regions, follow_splits
 from helixgen.library import Block, Library
 
 __all__ = [
@@ -1008,7 +1011,7 @@ def _repoint_splits(path_dict: dict[str, Any], key_map: dict[str, str]) -> None:
     The pointers name `bNN` keys (see `generate._emit_splits`): `endpoint` is
     the partner, `branch` a lane-1 key -- or the partner when no lane-1 block
     sits in the region. Lane 1 is never renumbered here, so a lane-1 `branch`
-    stays put, EXCEPT a split's `branch` aimed at the empty row-1 slot
+    stays put (`layout.follow_splits` moves it after), EXCEPT a split's `branch` aimed at the empty row-1 slot
     beneath it (`b{14+pos}`, what `to-hsp` writes for a split with nothing
     in its region, e.g. a pulled USB tap): it follows the split, or the
     transcoder keeps feeding row 1 from the column the split left.
@@ -1241,7 +1244,33 @@ def add_block(
         )
 
     new_bnn = _to_hsp_bnn(block, params or {}, position=0, path_index=lane)
-    return _insert_lane0(body, path, insert_at, new_bnn, warnings_out)[0]
+    with _atomic(body):
+        regions = branch_regions(path_dict)
+        key_map = _insert_lane0(body, path, insert_at, new_bnn, warnings_out)[1]
+        _follow(body, path, regions, key_map)
+    return _key_of(path_dict, new_bnn)
+
+
+@contextmanager
+def _atomic(body: dict[str, Any]):
+    """Put `preset` back as it was if the edit raises part-way."""
+    before = copy.deepcopy(body["preset"])
+    try:
+        yield
+    except BaseException:
+        body["preset"] = before
+        raise
+
+
+def _key_of(path_dict: dict[str, Any], bnn: dict[str, Any]) -> str:
+    return next(k for k, v in path_dict.items() if v is bnn)
+
+
+def _follow(body: dict[str, Any], path: int, regions: Any, key_map: dict[str, str]) -> None:
+    if not follow_splits(body, path, regions, key_map):
+        raise LaneFullError(
+            f"Path {path} has no room to keep its parallel branch between its "
+            f"split and join after this edit.")
 
 
 def _insert_lane0(body: dict[str, Any], path: int, insert_at: int, new_bnn: dict[str, Any],
@@ -1360,9 +1389,9 @@ def wrap_in_split(
 
     Lane 0 gets the split right before `block` and the join right after it,
     each inserted the way `add_block` inserts (the run in the way slides one
-    slot, split pointers and MIDI records follow). The sibling takes the next
-    lane-1 slot after any existing lane-1 block (`b15` on a path with none),
-    as `generate._assign_positions` numbers lane 1. The split/join are shaped
+    slot, split pointers and MIDI records follow). The sibling goes directly
+    beneath `block`, between the split and join columns, where `generate` puts
+    it (the next free lane-1 slot if that one is taken). The split/join are shaped
     as `generate._emit_splits` writes them, so wrapping a generated chain gives
     the body the equivalent split recipe generates. `sibling_ir` (a wav
     basename or hash, resolved against `irs` like `set_ir`) binds an IR
@@ -1385,11 +1414,6 @@ def wrap_in_split(
         raise LaneFullError(
             f"Lane 0 of path {fi} has {len(chain)} entries; a split and join need "
             f"2 more of its {_MAX_LANE_SLOTS} user slots.")
-    lane1 = [p for ln, p in map(flowparams.lane_pos, _bnn_keys(path_dict))
-             if ln == 1 and 1 <= p <= _MAX_LANE_SLOTS]
-    sib_pos = max(lane1, default=0) + 1
-    if sib_pos > _MAX_LANE_SLOTS:
-        raise LaneFullError(f"Lane 1 of path {fi} has no free slot after b{14 + sib_pos - 1}.")
 
     sib_block = _find_block(sibling, library)
     validate_params(sib_block, sibling_params or {})
@@ -1406,18 +1430,30 @@ def wrap_in_split(
                           f"valid: {sorted(flowparams.SPLIT_TYPES)}.")
     split = _wire_bnn("split", flowparams.SPLIT_TYPES[split_type], split_params)
     join = _wire_bnn("join", flowparams.JOIN_MODEL, join_params)
-    sib_bnn = _to_hsp_bnn(sib_block, sibling_params or {}, position=sib_pos,
+    sib_bnn = _to_hsp_bnn(sib_block, sibling_params or {}, position=0,
                           path_index=1, irhash=irhash)
 
-    split_key, km = _insert_lane0(body, fi, i, split, warnings_out)
-    key = km[key]
-    join_key, km = _insert_lane0(body, fi, i + 2, join, warnings_out)
-    split_key, key = km[split_key], km[key]
-    sib_key = f"b{14 + sib_pos:02d}"
-    path_dict[sib_key] = sib_bnn
-    split.update(branch=sib_key, endpoint=join_key)
-    join.update(branch=sib_key, endpoint=split_key)
-    return {"split": split_key, "block": key, "sibling": sib_key, "join": join_key}
+    wrapped = path_dict[key]
+    with _atomic(body):
+        align_branches(body, [fi])     # a stray branch would cross the new one
+        regions = branch_regions(path_dict)
+        _, first = _insert_lane0(body, fi, i, split, warnings_out)
+        _, second = _insert_lane0(body, fi, i + 2, join, warnings_out)
+        _follow(body, fi, regions, {a: second[b] for a, b in first.items()})
+        lane1 = {p for ln, p in map(flowparams.lane_pos, _bnn_keys(path_dict)) if ln == 1}
+        sib_pos = flowparams.lane_pos(_key_of(path_dict, wrapped))[1]
+        if sib_pos in lane1:
+            sib_pos = max(lane1) + 1
+        if sib_pos > _MAX_LANE_SLOTS:
+            raise LaneFullError(f"Lane 1 of path {fi} has no free slot for the sibling.")
+        sib_key = f"b{14 + sib_pos:02d}"
+        sib_bnn["position"] = sib_pos
+        path_dict[sib_key] = sib_bnn
+        split_key, join_key = _key_of(path_dict, split), _key_of(path_dict, join)
+        split.update(branch=sib_key, endpoint=join_key)
+        join.update(branch=sib_key, endpoint=split_key)
+    return {"split": split_key, "block": _key_of(path_dict, wrapped),
+            "sibling": sib_key, "join": join_key}
 
 
 def _close_up(positions: list[int], freed: int) -> list[int]:
@@ -1475,13 +1511,16 @@ def unwrap_split(
     for k in (split_key, join_key, sib):
         del path_dict[k]
     _remap_midi_positions(body, fi, 1, {}, removed_pos=flowparams.lane_pos(sib)[1])
+    regions = branch_regions(path_dict)
     keys = [k for k in chain if k not in (split_key, join_key)]
     old = [flowparams.lane_pos(k)[1] for k in keys]
     new = _close_up(_close_up(old, flowparams.lane_pos(join_key)[1]), flowparams.lane_pos(split_key)[1])
     new_keys = _renumber_lane(path_dict, 0, [path_dict[k] for k in keys], new)
     _repoint_splits(path_dict, {k: new_keys[j] for j, k in enumerate(keys)})
     _remap_midi_positions(body, fi, 0, dict(zip(old, new)))
-    return new_keys[keys.index(key)]
+    kept = path_dict[new_keys[keys.index(key)]]
+    _follow(body, fi, regions, {k: new_keys[j] for j, k in enumerate(keys)})
+    return _key_of(path_dict, kept)
 
 
 # --- swap_model --------------------------------------------------------------

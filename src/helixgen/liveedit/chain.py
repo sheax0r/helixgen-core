@@ -8,9 +8,9 @@ Device model, per DSP path (``sfg_.flow[i]``): a two-row grid of 28 slots.
 Row 0 is slots 0..13 (input at 0, output at 13); row 1 is slots 14..27 (input
 at 14, output at 27). ``blks`` is a flat ``[grid_slot, block, …]`` list. A
 split in row 0 feeds row 1; a join brings row 1 back. A split/join/tap names
-its branch target with ``bblk`` — a block INSTANCE id, resolved to a grid slot
-through the flow's ``bmap`` — and ``bflw``, the flow that target lives in
-(another flow = a cross-DSP tap, which is not a lane of this path).
+its branch target with ``bblk`` — a grid slot — and ``bflw``, the flow that slot is
+in (another flow = the damage a pre-0.114 helixgen install left behind; it is
+not a lane of this path).
 
 Shape returned by :func:`build_chain`::
 
@@ -218,7 +218,6 @@ def _seg(b: dict) -> dict:
 
 
 def _layout(path: int, dsp: dict) -> Optional[dict]:
-    bmap = dsp.get("bmap") if isinstance(dsp.get("bmap"), list) else []
     blocks: Dict[int, dict] = {}
     pointer: Dict[int, int] = {}          # grid slot -> in-flow branch slot
     for slot, raw in _blks_pairs(dsp):
@@ -231,8 +230,9 @@ def _layout(path: int, dsp: dict) -> Optional[dict]:
             continue
         if isinstance(bflw, int) and bflw != path:
             b["xlink"] = {"path": bflw}   # cross-DSP tap: a tag, never a lane
-        elif bblk in bmap:
-            pointer[slot] = bmap.index(bblk)
+        else:
+            # pre-0.114 helixgen wrote 28 * flow + slot
+            pointer[slot] = bblk % 28
 
     real = {s: b for s, b in blocks.items() if not _is_none_endpoint(b)}
     if not real:

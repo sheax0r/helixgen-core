@@ -12,6 +12,7 @@ from typing import Any, List, Tuple
 
 from helixgen.changes import ChangeEntry, Finding, register
 from helixgen.generate import HSP_SNAPSHOT_SLOTS
+from helixgen.layout import align_branches, misplaced
 
 _BLOCK_KEY = re.compile(r"b\d+$")
 
@@ -164,4 +165,41 @@ register(ChangeEntry(
         "value is ENABLED. An authored varying array is left untouched."),
     detect=_fs_bypass_detect,
     apply=_fs_bypass_apply,
+))
+
+
+# ---------------------------------------------------------------------------
+# branch-under-split (engine 0.114.0)
+# ---------------------------------------------------------------------------
+def _branch_detect(ctx: Any) -> Finding:
+    hits = misplaced(ctx.body)
+    if not hits:
+        return Finding(False, [], "unchanged")
+    return Finding(True, [k for _, keys in hits for k in keys], "would-move",
+                   "parallel branch outside its split/join columns")
+
+
+def _branch_apply(ctx: Any) -> Finding:
+    found = _branch_detect(ctx)
+    if not found.affected:
+        return found
+    align_branches(ctx.body)
+    return Finding(True, found.blocks, "moved", found.detail)
+
+
+register(ChangeEntry(
+    id="branch-under-split",
+    landed_in="0.114.0",
+    kind="bugfix",
+    summary="parallel branch blocks sit under their own split "
+            "(Stadium editor layout)",
+    research=(
+        "generate numbered lane 1 from column 1 whatever the split's column, "
+        "so the branch lay outside its split/join on the Stadium grid. Factory "
+        "presets put it between them, with the split pointing straight down. "
+        "Block order and settings are unchanged. Re-copy the tone to the "
+        "device after upgrading: every re-copy also rewrites the DSP 2 split "
+        "pointer that older installs put off the grid."),
+    detect=_branch_detect,
+    apply=_branch_apply,
 ))

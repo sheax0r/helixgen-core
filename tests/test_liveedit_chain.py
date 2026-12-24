@@ -22,7 +22,7 @@ def _blk(mid, parm=None, *, enbl=1, bblk=None, bflw=None, snap_pids=()):
         "parm": [{"pid_": pid, "valu": v, "snap": pid in snap_pids}
                  for pid, v in (parm or {}).items()]}]}
     if bblk is not None:
-        # ``bblk`` is a block INSTANCE id, resolved to a grid slot through the
+        # ``bblk`` is a grid slot within flow ``bflw``, never an id through the
         # flow's ``bmap`` (identity in these fixtures unless a test says so).
         b.update(bblk=bblk, hasb=True, bflw=0 if bflw is None else bflw)
     return b
@@ -231,16 +231,14 @@ def test_two_pairs_then_tap_in_one_path():
     assert _slots(tap["a"]) == [13] and _slots(tap["b"]) == [27]
 
 
-def test_bblk_is_an_instance_id_resolved_through_bmap():
-    # the split names instance 99; bmap says instance 99 sits at grid slot 17.
-    # Row 1 ALSO holds a block at 15 that this split does not feed: only the
-    # bmap resolution can tell them apart (the no-pointer fallback would start
-    # the lane at 15 and claim both).
+def test_bblk_is_a_grid_slot_whatever_the_bmap_says():
+    # fw 1.5 factory presets with a shuffled bmap still point splits at
+    # 14 + column. Row 1 ALSO holds a block at 15 this split does not feed.
     bmap = list(range(28))
-    bmap[17] = 99
+    bmap[17], bmap[3] = 3, 17
     eb = _eb({
         0: _blk(IN_INST1),
-        4: _blk(SPLIT_Y, bblk=99), 5: _blk(AMP), 6: _blk(JOIN, bblk=20),
+        4: _blk(SPLIT_Y, bblk=17), 5: _blk(AMP), 6: _blk(JOIN, bblk=20),
         13: _blk(OUT_MATRIX),
         14: _blk(IN_NONE), 15: _blk(SCREAM), 17: _blk(IR), 27: _blk(OUT_NONE),
     }, bmap=bmap)
